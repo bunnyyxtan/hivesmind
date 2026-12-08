@@ -1,0 +1,86 @@
+import { ZamaSDK, indexedDBStorage, sepolia as zamaSepolia, type EncryptedValue } from "@zama-fhe/sdk";
+import { createConfig } from "@zama-fhe/sdk/viem";
+import { web } from "@zama-fhe/sdk/web";
+import type { PublicClient, WalletClient } from "viem";
+
+let sdkInstance: ZamaSDK | null = null;
+let sdkAddress: string | null = null;
+
+export async function getZamaSDK(publicClient: PublicClient, walletClient: WalletClient): Promise<ZamaSDK> {
+  const addr = walletClient.account?.address?.toLowerCase() ?? "";
+  if (sdkInstance && sdkAddress === addr) return sdkInstance;
+  const config = createConfig({
+    chains: [zamaSepolia],
+    publicClient,
+    walletClient,
+    relayers: { [zamaSepolia.id]: web() },
+    storage: indexedDBStorage,
+  });
+  sdkInstance = new ZamaSDK(config);
+  sdkAddress = addr;
+  return sdkInstance;
+}
+
+export async function withRelayerRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      lastErr = e;
+      await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+export async function encryptMove(
+  sdk: ZamaSDK,
+  toLeft: number,
+  toRight: number,
+  contractAddress: `0x${string}`,
+  userAddress: `0x${string}`,
+): Promise<{ encLeft: `0x${string}`; encRight: `0x${string}`; inputProof: `0x${string}` }> {
+  const res = await withRelayerRetry(() =>
+    sdk.encrypt({
+      values: [
+        { value: BigInt(toLeft), type: "euint8" },
+        { value: BigInt(toRight), type: "euint8" },
+      ],
+      contractAddress,
+      userAddress,
+    }),
+  );
+  return {
+    encLeft: res.encryptedValues[0] as `0x${string}`,
+    encRight: res.encryptedValues[1] as `0x${string}`,
+    inputProof: res.inputProof as `0x${string}`,
+  };
+}
+
+export async function decryptUserHandles(
+  sdk: ZamaSDK,
+  handles: EncryptedValue[],
+  contractAddress: `0x${string}`,
+): Promise<bigint[]> {
+  const res = await withRelayerRetry(() =>
+    sdk.decryption.decryptValues(handles.map((encryptedValue) => ({ encryptedValue, contractAddress }))),
+  );
+  return handles.map((h) => BigInt(res[h] ?? 0));
+}
+
+export async function decryptPublicHandles(
+  sdk: ZamaSDK,
+  handles: EncryptedValue[],
+): Promise<{
+  abiEncodedClearValues: `0x${string}`;
+  decryptionProof: `0x${string}`;
+  clearValues: Record<string, unknown>;
+}> {
+  const res = await withRelayerRetry(() => sdk.decryption.decryptPublicValues(handles));
+  return {
+    abiEncodedClearValues: res.abiEncodedClearValues as `0x${string}`,
+    decryptionProof: res.decryptionProof as `0x${string}`,
+    clearValues: res.clearValues as Record<string, unknown>,
+  };
+}
