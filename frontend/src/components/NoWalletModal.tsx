@@ -1,5 +1,3 @@
-import { ExternalLink, Sparkles, Wallet } from "lucide-react";
-
 interface NoWalletModalProps {
   open: boolean;
   onClose: () => void;
@@ -11,44 +9,36 @@ export function NoWalletModal({ open, onClose, onTryPractice }: NoWalletModalPro
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
-        <div className="space-between" style={{ marginBottom: 14 }}>
-          <div className="row">
-            <Wallet size={20} style={{ color: "var(--accent-gold)" }} />
-            <h2 style={{ margin: 0, fontFamily: "var(--font-display)", fontWeight: 400, fontSize: "1.6rem" }}>
-              You need MetaMask on Sepolia
-            </h2>
-          </div>
-          <button className="btn btn-secondary btn-sm" onClick={onClose}>
+      <div className="sheet-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
+          <h2>MetaMask Required on Sepolia</h2>
+          <button type="button" className="text-action" onClick={onClose}>
             Close
           </button>
         </div>
-
-        <p style={{ color: "var(--ink-2)", fontSize: "0.95rem", lineHeight: 1.55, margin: "0 0 20px" }}>
+        <p className="sheet-copy">
           On-chain tables encrypt your moves in the browser and verify them on Ethereum Sepolia. No browser wallet was
-          detected—install MetaMask to play on-chain, or jump straight into the off-chain practice table right now.
+          detected—install MetaMask to sit at an on-chain table, or take a seat at the practice table immediately.
         </p>
-
-        <div style={{ display: "grid", gap: 10 }}>
+        <div className="drawer-row" style={{ marginTop: 16 }}>
           <a
-            className="btn btn-primary"
-            style={{ textDecoration: "none", width: "100%" }}
+            className="drawer-btn is-brass"
+            style={{ textDecoration: "none", textAlign: "center" }}
             href="https://metamask.io/download/"
             target="_blank"
             rel="noreferrer"
           >
-            Install MetaMask <ExternalLink size={15} />
+            Install MetaMask
           </a>
-
           <button
-            className="btn btn-secondary"
-            style={{ width: "100%" }}
+            type="button"
+            className="drawer-btn"
             onClick={() => {
               onClose();
               onTryPractice();
             }}
           >
-            <Sparkles size={15} /> Try practice instead
+            Sit at Practice Table
           </button>
         </div>
       </div>

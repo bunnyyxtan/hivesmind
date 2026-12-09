@@ -10,35 +10,35 @@ export const HowItWorksModal: React.FC<HowItWorksModalProps> = ({ open, onClose 
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
-        <div className="flex-between" style={{ marginBottom: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 22 }}>How Under the Table Works</h2>
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            ✕
+      <div className="sheet-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
+          <h2>House Rules</h2>
+          <button type="button" className="text-action" onClick={onClose}>
+            Close
           </button>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 15, color: "var(--text-secondary)" }}>
-          <div>
-            <strong style={{ color: "var(--gold)" }}>1. Keep or Give (10 Chips / Round):</strong>{" "}
-            Each round you choose how many chips to give to your left neighbour and right neighbour. Any chips you keep score <strong>1×</strong>. Chips received from neighbours score <strong>2×</strong> in Rounds 1–4, and <strong>3×</strong> in Round 5!
-          </div>
-          <div>
-            <strong style={{ color: "var(--gold)" }}>2. Why FHE Is Essential:</strong>{" "}
-            Your split is encrypted in your browser before going on-chain. Nobody—not even block explorers—can see who backed you or who stiffed you while the game is live.
-          </div>
-          <div>
-            <strong style={{ color: "var(--gold)" }}>3. Private Per-Neighbour Ledger:</strong>{" "}
-            After each round, you decrypt only your own running total and what each neighbour sent you last round—so you can reward allies or punish freeloaders.
-          </div>
-          <div>
-            <strong style={{ color: "var(--gold)" }}>4. Secret Bot Personalities (Solo Mode):</strong>{" "}
-            Each bot is randomly assigned a hidden FHE personality at game start: <strong>Generous</strong>, <strong>Grudger</strong>, or <strong>Snake</strong> (smiles in R1–4, betrays in Round 5!).
-          </div>
-          <div>
-            <strong style={{ color: "var(--gold)" }}>5. The Final Reveal:</strong>{" "}
-            After Round 5, 7 packed FHE handles are publicly decrypted and verified on-chain via KMS proof, exposing every move and bot personality.
-          </div>
-        </div>
+        <ol className="rules-list">
+          <li>
+            <strong>Ten chips per round.</strong> Divide them into three piles: chips slipped to the left seat, chips
+            slipped to the right seat, and chips kept for yourself.
+          </li>
+          <li>
+            <strong>Keep 1×, Give 2× (3× in Round 5).</strong> Kept chips score face value. Every chip received from a
+            neighbour doubles—and triples in the fifth and final round.
+          </li>
+          <li>
+            <strong>Hidden commitments.</strong> On-chain, your split is FHE-encrypted before leaving the browser. Only
+            your own tally slip updates between rounds.
+          </li>
+          <li>
+            <strong>Three archetypes at the solo table.</strong> Your companions draw secret roles at the start:
+            <em> The Generous</em>, <em>The Grudger</em>, or <em>The Snake</em>.
+          </li>
+          <li>
+            <strong>The final turn.</strong> After round five, all envelopes flip face-up and the scores are carved into
+            each seat.
+          </li>
+        </ol>
       </div>
     </div>
   );
