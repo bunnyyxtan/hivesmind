@@ -35,11 +35,15 @@ async function main() {
     address: METAMASK_7702_DELEGATOR,
     chainId: 11155111,
   });
+  const feeDataInit = await ethers.provider.getFeeData();
   const authTx = await deployer.sendTransaction({
-    to: eip7702Owner.address,
+    to: deployer.address,
     value: 0n,
     type: 4,
     authorizationList: [auth],
+    gasLimit: 300_000n,
+    maxFeePerGas: feeDataInit.maxFeePerGas ?? ethers.parseUnits("2", "gwei"),
+    maxPriorityFeePerGas: feeDataInit.maxPriorityFeePerGas ?? ethers.parseUnits("1", "gwei"),
   });
   await authTx.wait();
   const delegatedCode = await ethers.provider.getCode(eip7702Owner.address);
