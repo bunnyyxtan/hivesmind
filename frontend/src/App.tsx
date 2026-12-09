@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatEther, parseEventLogs } from "viem";
+import { createWalletClient, custom, formatEther, parseEventLogs, type WalletClient } from "viem";
 import { sepolia } from "viem/chains";
-import { useAccount, useConnect, useDisconnect, usePublicClient, useWalletClient } from "wagmi";
+import { useAccount, useConnect, useDisconnect, useWalletClient } from "wagmi";
 import { BetrayalChart } from "./components/BetrayalChart";
 import { ChipTray } from "./components/ChipTray";
 import { FeltTable } from "./components/FeltTable";
@@ -9,7 +9,7 @@ import { HowItWorksModal } from "./components/HowItWorksModal";
 import { NoWalletModal } from "./components/NoWalletModal";
 import { UNDER_THE_TABLE_ABI } from "./lib/abi";
 import { computePracticeBotMove, randomPersona, type PersonaId } from "./lib/bots";
-import { decryptPublicHandles, decryptUserHandles, encryptMove, getZamaSDK } from "./lib/fhe";
+import { decryptPublicHandles, decryptUserHandles, encryptMove, getZamaSDK, isZamaSDKReady } from "./lib/fhe";
 import { ensureSepoliaChain, getEthereumProvider, SEPOLIA_CHAIN_ID } from "./lib/network";
 import {
   fundSessionWallet,
@@ -21,20 +21,18 @@ import {
   withdrawSessionWallet,
 } from "./lib/sessionWallet";
 import { isMuted, playRevealFanfare, setMuted } from "./lib/sound";
-import { GAME_ADDRESS } from "./lib/wagmi";
+import { GAME_ADDRESS, sepoliaPublicClient } from "./lib/wagmi";
 
 const ETHERSCAN_BASE = "https://sepolia.etherscan.io";
 const GITHUB_REPO = "https://github.com/bunnyyxtan/under-the-table";
 
 type TxStage = 0 | 1 | 2 | 3 | 4; // 0=idle, 1=encrypting, 2=sending, 3=confirming, 4=resolved
 
-interface PracticeRoundLog {
-  round: number;
-  kept: number;
+interface LedgerEntry {
+  round: number; // 1..5
+  total: number;
   fromLeft: number;
   fromRight: number;
-  gain: number;
-  totalAfter: number;
 }
 
 interface PracticeState {
@@ -47,7 +45,7 @@ interface PracticeState {
   toLeft: number[]; // length 15
   toRight: number[]; // length 15
   botPersonas: [PersonaId, PersonaId];
-  logs: PracticeRoundLog[];
+  logs: LedgerEntry[];
 }
 
 interface OnChainGame {
@@ -70,6 +68,11 @@ interface OnChainResult {
   winnersMask: number;
 }
 
+interface ToastState {
+  message: string;
+  txHash?: string;
+}
+
 function initPracticeState(): PracticeState {
   return {
     round: 0,
@@ -85,15 +88,37 @@ function initPracticeState(): PracticeState {
   };
 }
 
+function ledgerStorageKey(id: number): string {
+  return `utt_ledger_${GAME_ADDRESS.toLowerCase()}_${id}`;
+}
+
+function loadStoredLedger(id: number): LedgerEntry[] {
+  try {
+    const raw = localStorage.getItem(ledgerStorageKey(id));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredLedger(id: number, entries: LedgerEntry[]) {
+  try {
+    localStorage.setItem(ledgerStorageKey(id), JSON.stringify(entries));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function App() {
   const { address, isConnected, chainId } = useAccount();
   const { connect, connectors } = useConnect();
   const { disconnect } = useDisconnect();
-  const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();
 
   const [mode, setMode] = useState<"home" | "practice" | "onchain">(() =>
-    window.location.hash === "#/preview" ? "practice" : "home"
+    window.location.hash === "#/preview" ? "practice" : "home",
   );
   const [practice, setPractice] = useState<PracticeState>(initPracticeState);
 
@@ -106,6 +131,7 @@ export function App() {
   const [sessionBalWei, setSessionBalWei] = useState<bigint | null>(null);
   const [fundingSession, setFundingSession] = useState(false);
   const [withdrawingSession, setWithdrawingSession] = useState(false);
+  const [fhePreparing, setFhePreparing] = useState(false);
   const sessionAccount = useMemo(() => getSessionAccount(), []);
 
   // On-chain game state
@@ -114,19 +140,13 @@ export function App() {
   const [roundSeconds, setRoundSeconds] = useState(300);
   const [onChainGame, setOnChainGame] = useState<OnChainGame | null>(null);
   const [onChainResult, setOnChainResult] = useState<OnChainResult | null>(null);
-  const [myPrivate, setMyPrivate] = useState<{
-    total: number;
-    fromLeft: number;
-    fromRight: number;
-    prevFromLeft: number | null;
-    prevFromRight: number | null;
-  } | null>(null);
+  const [onChainLedger, setOnChainLedger] = useState<LedgerEntry[]>([]);
 
   // UI state
   const [txStage, setTxStage] = useState<TxStage>(0);
   const [txHash, setTxHash] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [showInlineRules, setShowInlineRules] = useState(false);
   const [showNoWallet, setShowNoWallet] = useState(false);
@@ -134,11 +154,19 @@ export function App() {
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const [practiceBusy, setPracticeBusy] = useState(false);
 
+  const isTxBusy = txStage === 1 || txStage === 2 || txStage === 3;
+
   const toastTimer = useRef<number | null>(null);
-  const showToast = (msg: string) => {
-    setToast(msg);
+  const showToast = (message: string, hash?: string) => {
+    setToast({ message, txHash: hash });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 5000);
+    toastTimer.current = window.setTimeout(() => setToast(null), hash ? 8000 : 5000);
+  };
+
+  const goHome = () => {
+    setTxStage(0);
+    setStatusBanner(null);
+    setMode("home");
   };
 
   // Sync hash for #/preview
@@ -158,9 +186,8 @@ export function App() {
 
   // Poll session wallet balance
   const refreshSessionBalance = async () => {
-    if (!publicClient) return;
     try {
-      const bal = await getSessionBalanceWei(publicClient);
+      const bal = await getSessionBalanceWei(sepoliaPublicClient);
       setSessionBalWei(bal);
     } catch {
       // ignore transient RPC errors
@@ -169,7 +196,29 @@ export function App() {
 
   useEffect(() => {
     refreshSessionBalance();
-  }, [publicClient, mode, txStage]);
+  }, [mode, txStage]);
+
+  // Pre-warm FHE SDK when Fast Mode or On-Chain is active so first move/play never races
+  useEffect(() => {
+    const client = useFastMode ? getSessionWalletClient() : walletClient;
+    const addr = client?.account?.address;
+    if (!client || !addr) return;
+    if (!useFastMode && mode !== "onchain") return;
+    if (isZamaSDKReady(addr)) return;
+
+    let cancelled = false;
+    setFhePreparing(true);
+    getZamaSDK(sepoliaPublicClient, client)
+      .catch(() => {
+        // non-fatal pre-warm failure; move submission will retry
+      })
+      .finally(() => {
+        if (!cancelled) setFhePreparing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [useFastMode, mode, walletClient]);
 
   // Connect wallet with locked/no-account handling
   const handleConnect = async () => {
@@ -184,7 +233,7 @@ export function App() {
         showToast("Wallet is locked or has no active account. Unlock MetaMask and try again.");
         return;
       }
-      const ok = await ensureSepoliaChain(showToast);
+      const ok = await ensureSepoliaChain((msg) => showToast(msg));
       if (!ok) return;
       const injected = connectors[0];
       if (injected) {
@@ -202,11 +251,52 @@ export function App() {
     }
   };
 
+  // Ensure a main wallet client immediately even if wagmi hooks haven't hydrated yet
+  const ensureMainWalletClient = async (): Promise<{ client: WalletClient; account: `0x${string}` } | null> => {
+    if (walletClient && address && chainId === SEPOLIA_CHAIN_ID) {
+      return { client: walletClient, account: address };
+    }
+    const eth = getEthereumProvider();
+    if (!eth) {
+      setShowNoWallet(true);
+      return null;
+    }
+    try {
+      const accounts = (await eth.request({ method: "eth_requestAccounts" })) as string[];
+      if (!accounts || accounts.length === 0) {
+        showToast("Wallet is locked or has no active account. Unlock MetaMask and try again.");
+        return null;
+      }
+      const ok = await ensureSepoliaChain((msg) => showToast(msg));
+      if (!ok) return null;
+
+      if (!isConnected && connectors[0]) {
+        connect({ connector: connectors[0] });
+      }
+      const account = accounts[0] as `0x${string}`;
+      const directClient = createWalletClient({
+        account,
+        chain: sepolia,
+        transport: custom(eth),
+      });
+      return { client: directClient, account };
+    } catch (err: unknown) {
+      const e = err as { code?: number; message?: string };
+      if (e?.code === -32002) {
+        showToast("MetaMask request already pending. Open your wallet extension to unlock/approve.");
+      } else if (e?.code === 4001) {
+        showToast("Wallet request rejected.");
+      } else {
+        showToast(e?.message ?? "Could not connect wallet.");
+      }
+      return null;
+    }
+  };
+
   // Poll on-chain game state
   const fetchOnChainState = async (id: number) => {
-    if (!publicClient) return;
     try {
-      const raw = (await publicClient.readContract({
+      const raw = (await sepoliaPublicClient.readContract({
         address: GAME_ADDRESS,
         abi: UNDER_THE_TABLE_ABI,
         functionName: "getGame",
@@ -227,7 +317,7 @@ export function App() {
       setOnChainGame(g);
 
       if (g.phase === 4) {
-        const res = (await publicClient.readContract({
+        const res = (await sepoliaPublicClient.readContract({
           address: GAME_ADDRESS,
           abi: UNDER_THE_TABLE_ABI,
           functionName: "getResult",
@@ -248,10 +338,11 @@ export function App() {
 
   useEffect(() => {
     if (mode !== "onchain" || !gameId) return;
+    setOnChainLedger(loadStoredLedger(gameId));
     fetchOnChainState(gameId);
     const id = window.setInterval(() => fetchOnChainState(gameId), 4000);
     return () => window.clearInterval(id);
-  }, [mode, gameId, publicClient]);
+  }, [mode, gameId]);
 
   // Active signer helper (Fast Mode session wallet vs MetaMask)
   const getActiveClient = () => {
@@ -266,15 +357,14 @@ export function App() {
     return address;
   };
 
-  const decryptMyPrivateOnChain = async (id: number, clientOverride?: any) => {
-    if (!publicClient) return;
+  const decryptMyPrivateOnChain = async (id: number, resolvedRound: number, clientOverride?: WalletClient) => {
     const client = clientOverride ?? getActiveClient();
     if (!client) return;
     const caller = client.account?.address;
     if (!caller) return;
 
     try {
-      const [totalH, leftH, rightH] = (await publicClient.readContract({
+      const [totalH, leftH, rightH] = (await sepoliaPublicClient.readContract({
         address: GAME_ADDRESS,
         abi: UNDER_THE_TABLE_ABI,
         functionName: "myHandles",
@@ -282,57 +372,63 @@ export function App() {
         account: caller,
       })) as [`0x${string}`, `0x${string}`, `0x${string}`];
 
-      const sdk = await getZamaSDK(publicClient, client);
-      const [total, fromLeft, fromRight] = await decryptUserHandles(
-        sdk,
-        [totalH, leftH, rightH],
-        GAME_ADDRESS
-      );
-      setMyPrivate((prev) => ({
+      const sdk = await getZamaSDK(sepoliaPublicClient, client);
+      const [total, fromLeft, fromRight] = await decryptUserHandles(sdk, [totalH, leftH, rightH], GAME_ADDRESS);
+
+      const entry: LedgerEntry = {
+        round: resolvedRound,
         total: Number(total),
         fromLeft: Number(fromLeft),
         fromRight: Number(fromRight),
-        prevFromLeft: prev ? prev.fromLeft : null,
-        prevFromRight: prev ? prev.fromRight : null,
-      }));
+      };
+
+      setOnChainLedger((prev) => {
+        const filtered = prev.filter((item) => item.round !== resolvedRound);
+        const next = [...filtered, entry].sort((a, b) => a.round - b.round);
+        saveStoredLedger(id, next);
+        return next;
+      });
     } catch (e) {
       console.error("Private decrypt error:", e);
     }
   };
 
-  const handleFundSession = async () => {
-    if (!walletClient || !publicClient) {
-      await handleConnect();
-      return;
-    }
-    const ok = await ensureSepoliaChain(showToast);
-    if (!ok) return;
+  const handleFundSession = async (): Promise<boolean> => {
+    const main = await ensureMainWalletClient();
+    if (!main) return false;
     try {
       setFundingSession(true);
+      setTxStage(2);
       setStatusBanner("Confirm funding in MetaMask (~0.025 Sepolia ETH)...");
-      const hash = await fundSessionWallet(walletClient, publicClient, RECOMMENDED_FUND_ETH);
+      const hash = await fundSessionWallet(main.client, sepoliaPublicClient, RECOMMENDED_FUND_ETH);
       setTxHash(hash);
+      setTxStage(4);
       await refreshSessionBalance();
-      showToast("Session wallet funded! Solo moves now sign automatically.");
-      setStatusBanner(null);
+      showToast("Session wallet funded! Solo moves now sign automatically.", hash);
+      setStatusBanner("Session wallet funded.");
+      return true;
     } catch (e: any) {
-      showToast(e?.shortMessage ?? e?.message ?? "Funding failed.");
+      setTxStage(0);
       setStatusBanner(null);
+      showToast(e?.shortMessage ?? e?.message ?? "Funding failed.");
+      return false;
     } finally {
       setFundingSession(false);
     }
   };
 
   const handleWithdrawSession = async () => {
-    if (!address || !publicClient) {
-      showToast("Connect your main MetaMask wallet first to withdraw.");
-      return;
+    let targetAddress = address;
+    if (!targetAddress) {
+      const main = await ensureMainWalletClient();
+      if (!main) return;
+      targetAddress = main.account;
     }
     try {
       setWithdrawingSession(true);
-      const { amountEth } = await withdrawSessionWallet(address, publicClient);
+      const { hash, amountEth } = await withdrawSessionWallet(targetAddress, sepoliaPublicClient);
       await refreshSessionBalance();
-      showToast(`Withdrew ${Number(amountEth).toFixed(5)} ETH back to your wallet.`);
+      showToast(`Withdrew ${Number(amountEth).toFixed(5)} ETH to your wallet.`, hash);
     } catch (e: any) {
       showToast(e?.shortMessage ?? e?.message ?? "Withdraw failed.");
     } finally {
@@ -342,30 +438,34 @@ export function App() {
 
   // Start Solo on-chain
   const handleStartSoloOnChain = async () => {
-    if (!publicClient) return;
+    if (isTxBusy || fundingSession) return;
+
+    let client: WalletClient;
     if (useFastMode) {
-      const bal = await getSessionBalanceWei(publicClient);
+      const bal = await getSessionBalanceWei(sepoliaPublicClient);
       setSessionBalWei(bal);
       if (bal < MIN_PLAY_BALANCE_WEI) {
-        await handleFundSession();
-        const afterBal = await getSessionBalanceWei(publicClient);
+        const funded = await handleFundSession();
+        if (!funded) return;
+        const afterBal = await getSessionBalanceWei(sepoliaPublicClient);
         if (afterBal < MIN_PLAY_BALANCE_WEI) return;
       }
+      client = getSessionWalletClient();
     } else {
-      if (!isConnected || !walletClient) {
-        await handleConnect();
-        return;
-      }
-      if (chainId !== SEPOLIA_CHAIN_ID) {
-        const ok = await ensureSepoliaChain(showToast);
-        if (!ok) return;
-      }
+      const main = await ensureMainWalletClient();
+      if (!main) return;
+      client = main.client;
     }
 
-    const client = useFastMode ? getSessionWalletClient() : walletClient;
-    if (!client) return;
-
     try {
+      if (!isZamaSDKReady(client.account?.address)) {
+        setFhePreparing(true);
+        setTxStage(1);
+        setStatusBanner("Preparing encryption...");
+        await getZamaSDK(sepoliaPublicClient, client);
+        setFhePreparing(false);
+      }
+
       setTxStage(2);
       setStatusBanner("Creating Solo Table on Sepolia...");
       const hash = await client.writeContract({
@@ -378,7 +478,11 @@ export function App() {
       });
       setTxHash(hash);
       setTxStage(3);
-      const rc = await publicClient.waitForTransactionReceipt({ hash });
+      setStatusBanner("Confirming Solo Table on Sepolia...");
+
+      const rc = await sepoliaPublicClient.waitForTransactionReceipt({ hash });
+      setTxStage(4);
+
       const createdLogs = parseEventLogs({
         abi: UNDER_THE_TABLE_ABI,
         eventName: "GameCreated",
@@ -386,7 +490,7 @@ export function App() {
       });
       let createdId: number | null = createdLogs[0] ? Number((createdLogs[0].args as any).id) : null;
       if (!createdId) {
-        const nxt = (await publicClient.readContract({
+        const nxt = (await sepoliaPublicClient.readContract({
           address: GAME_ADDRESS,
           abi: UNDER_THE_TABLE_ABI,
           functionName: "nextGameId",
@@ -394,20 +498,17 @@ export function App() {
         createdId = Number(nxt) - 1;
       }
 
+      saveStoredLedger(createdId, []);
       setGameId(createdId);
       setOnChainResult(null);
-      setMyPrivate({ total: 0, fromLeft: 0, fromRight: 0, prevFromLeft: null, prevFromRight: null });
+      setOnChainLedger([]);
       setToLeft(4);
       setToRight(4);
       setMode("onchain");
-      setTxStage(4);
-      setStatusBanner(`Table #${createdId} ready!`);
+      setStatusBanner(`Table #${createdId} ready — make your Round 1 move.`);
       await fetchOnChainState(createdId);
-      window.setTimeout(() => {
-        setTxStage(0);
-        setStatusBanner(null);
-      }, 1500);
     } catch (e: any) {
+      setFhePreparing(false);
       setTxStage(0);
       setStatusBanner(null);
       showToast(e?.shortMessage ?? e?.message ?? "Failed to create solo game.");
@@ -416,24 +517,26 @@ export function App() {
 
   // Start 3-player table
   const handleCreateMultiplayer = async () => {
-    if (!isConnected || !walletClient || !publicClient) {
-      await handleConnect();
-      return;
-    }
-    const ok = await ensureSepoliaChain(showToast);
-    if (!ok) return;
+    if (isTxBusy) return;
+    const main = await ensureMainWalletClient();
+    if (!main) return;
     try {
       setTxStage(2);
       setStatusBanner("Opening 3-Player Table on Sepolia...");
-      const hash = await walletClient.writeContract({
+      const hash = await main.client.writeContract({
         address: GAME_ADDRESS,
         abi: UNDER_THE_TABLE_ABI,
         functionName: "createGame",
         args: [roundSeconds],
+        account: main.account,
+        chain: sepolia,
       });
       setTxHash(hash);
       setTxStage(3);
-      const rc = await publicClient.waitForTransactionReceipt({ hash });
+      setStatusBanner("Confirming 3-Player Table on Sepolia...");
+      const rc = await sepoliaPublicClient.waitForTransactionReceipt({ hash });
+      setTxStage(4);
+
       const createdLogs = parseEventLogs({
         abi: UNDER_THE_TABLE_ABI,
         eventName: "GameCreated",
@@ -441,19 +544,19 @@ export function App() {
       });
       let createdId: number | null = createdLogs[0] ? Number((createdLogs[0].args as any).id) : null;
       if (!createdId) {
-        const nxt = (await publicClient.readContract({
+        const nxt = (await sepoliaPublicClient.readContract({
           address: GAME_ADDRESS,
           abi: UNDER_THE_TABLE_ABI,
           functionName: "nextGameId",
         })) as bigint;
         createdId = Number(nxt) - 1;
       }
+      saveStoredLedger(createdId, []);
       setGameId(createdId);
       setOnChainResult(null);
-      setMyPrivate(null);
+      setOnChainLedger([]);
       setMode("onchain");
-      setTxStage(4);
-      setStatusBanner(null);
+      setStatusBanner(`Table #${createdId} opened!`);
       await fetchOnChainState(createdId);
     } catch (e: any) {
       setTxStage(0);
@@ -463,35 +566,35 @@ export function App() {
   };
 
   const handleJoinById = async () => {
+    if (isTxBusy) return;
     const parsed = Number(joinInput.replace(/\D/g, ""));
     if (!parsed) {
       showToast("Enter a valid numeric Table ID.");
       return;
     }
-    if (!isConnected || !walletClient || !publicClient) {
-      await handleConnect();
-      return;
-    }
-    const ok = await ensureSepoliaChain(showToast);
-    if (!ok) return;
+    const main = await ensureMainWalletClient();
+    if (!main) return;
     try {
       setTxStage(2);
       setStatusBanner(`Joining Table #${parsed}...`);
-      const hash = await walletClient.writeContract({
+      const hash = await main.client.writeContract({
         address: GAME_ADDRESS,
         abi: UNDER_THE_TABLE_ABI,
         functionName: "joinGame",
         args: [BigInt(parsed)],
+        account: main.account,
+        chain: sepolia,
       });
       setTxHash(hash);
       setTxStage(3);
-      await publicClient.waitForTransactionReceipt({ hash });
+      setStatusBanner(`Confirming join for Table #${parsed}...`);
+      await sepoliaPublicClient.waitForTransactionReceipt({ hash });
+      setTxStage(4);
       setGameId(parsed);
       setOnChainResult(null);
-      setMyPrivate(null);
+      setOnChainLedger(loadStoredLedger(parsed));
       setMode("onchain");
-      setTxStage(4);
-      setStatusBanner(null);
+      setStatusBanner(`Joined Table #${parsed}!`);
       await fetchOnChainState(parsed);
     } catch (e: any) {
       setTxStage(0);
@@ -502,18 +605,22 @@ export function App() {
 
   // Submit encrypted move on-chain
   const handleSubmitOnChainMove = async () => {
-    if (!gameId || !onChainGame || !publicClient) return;
-    const client = getActiveClient();
-    const caller = activeAddress();
+    if (!gameId || !onChainGame || isTxBusy) return;
+    let client = getActiveClient();
+    let caller = activeAddress();
     if (!client || !caller) {
-      await handleConnect();
-      return;
+      const main = await ensureMainWalletClient();
+      if (!main) return;
+      client = main.client;
+      caller = main.account;
     }
 
     try {
       setTxStage(1);
-      setStatusBanner("Encrypting your split in browser...");
-      const sdk = await getZamaSDK(publicClient, client);
+      setStatusBanner(
+        isZamaSDKReady(caller) ? "Encrypting your split in browser..." : "Preparing encryption & sealing move...",
+      );
+      const sdk = await getZamaSDK(sepoliaPublicClient, client);
       const enc = await encryptMove(sdk, toLeft, toRight, GAME_ADDRESS, caller);
 
       setTxStage(2);
@@ -530,31 +637,32 @@ export function App() {
 
       setTxStage(3);
       setStatusBanner("Confirming on Sepolia (~12s)...");
-      await publicClient.waitForTransactionReceipt({ hash });
+      await sepoliaPublicClient.waitForTransactionReceipt({ hash });
 
+      // Immediately advance stepper to 4 (Resolved) once receipt is mined
       setTxStage(4);
       playRevealFanfare();
       await fetchOnChainState(gameId);
       await refreshSessionBalance();
 
-      const updated = (await publicClient.readContract({
+      const updated = (await sepoliaPublicClient.readContract({
         address: GAME_ADDRESS,
         abi: UNDER_THE_TABLE_ABI,
         functionName: "getGame",
         args: [BigInt(gameId)],
       })) as any;
       const newPhase = Number(updated.phase);
+      const resolvedRound = newPhase >= 3 ? 5 : Number(updated.round);
 
-      if (newPhase === 2) {
-        setStatusBanner("Round resolved! Decrypting your private ledger...");
-        await decryptMyPrivateOnChain(gameId, client);
-        setToLeft(4);
-        setToRight(4);
-        setStatusBanner(null);
-        setTxStage(0);
-      } else if (newPhase === 3) {
-        setStatusBanner("Round 5 complete! Decrypting 7 packed handles via KMS...");
+      setStatusBanner(`Round ${resolvedRound} resolved! Decrypting your private ledger...`);
+      await decryptMyPrivateOnChain(gameId, resolvedRound, client);
+      setToLeft(4);
+      setToRight(4);
+
+      if (newPhase === 3) {
         await handleFinalizeOnChain(gameId, client);
+      } else {
+        setStatusBanner(`Round ${resolvedRound} resolved — private ledger updated.`);
       }
     } catch (e: any) {
       setTxStage(0);
@@ -563,23 +671,28 @@ export function App() {
     }
   };
 
-  const handleFinalizeOnChain = async (id: number, clientOverride?: any) => {
-    if (!publicClient) return;
-    const client = clientOverride ?? getActiveClient();
-    if (!client) return;
+  const handleFinalizeOnChain = async (id: number, clientOverride?: WalletClient) => {
+    let client = clientOverride ?? getActiveClient();
+    if (!client) {
+      const main = await ensureMainWalletClient();
+      if (!main) return;
+      client = main.client;
+    }
     try {
+      setTxStage(1);
       setStatusBanner("Fetching KMS proof for 7 packed handles...");
-      const handles = (await publicClient.readContract({
+      const handles = (await sepoliaPublicClient.readContract({
         address: GAME_ADDRESS,
         abi: UNDER_THE_TABLE_ABI,
         functionName: "revealHandles",
         args: [BigInt(id)],
       })) as readonly `0x${string}`[];
 
-      const sdk = await getZamaSDK(publicClient, client);
+      const sdk = await getZamaSDK(sepoliaPublicClient, client);
       const pub = await decryptPublicHandles(sdk, [...handles]);
 
-      setStatusBanner("Verifying FHE.checkSignatures on-chain...");
+      setTxStage(2);
+      setStatusBanner("Sending final reveal verification...");
       const hash = await client.writeContract({
         address: GAME_ADDRESS,
         abi: UNDER_THE_TABLE_ABI,
@@ -589,11 +702,15 @@ export function App() {
         chain: sepolia,
       });
       setTxHash(hash);
-      await publicClient.waitForTransactionReceipt({ hash });
+
+      setTxStage(3);
+      setStatusBanner("Confirming final reveal on Sepolia...");
+      await sepoliaPublicClient.waitForTransactionReceipt({ hash });
+
+      setTxStage(4);
+      setStatusBanner("Final reveal verified on-chain!");
       await fetchOnChainState(id);
       await refreshSessionBalance();
-      setTxStage(0);
-      setStatusBanner(null);
       playRevealFanfare();
     } catch (e: any) {
       setTxStage(0);
@@ -624,18 +741,8 @@ export function App() {
         const r = prev.round;
         const mult = r === 4 ? 3 : 2;
 
-        const bot1Move = computePracticeBotMove(
-          prev.botPersonas[0],
-          r,
-          prev.lastFromLeft[1],
-          prev.lastFromRight[1]
-        );
-        const bot2Move = computePracticeBotMove(
-          prev.botPersonas[1],
-          r,
-          prev.lastFromLeft[2],
-          prev.lastFromRight[2]
-        );
+        const bot1Move = computePracticeBotMove(prev.botPersonas[0], r, prev.lastFromLeft[1], prev.lastFromRight[1]);
+        const bot2Move = computePracticeBotMove(prev.botPersonas[1], r, prev.lastFromLeft[2], prev.lastFromRight[2]);
 
         const lArr = [toLeft, bot1Move.toLeft, bot2Move.toLeft];
         const rArr = [toRight, bot1Move.toRight, bot2Move.toRight];
@@ -661,14 +768,11 @@ export function App() {
           nextToRight[r * 3 + j] = rArr[j];
         }
 
-        const myGain = nextTotals[0] - prev.totals[0];
-        const newLog: PracticeRoundLog = {
+        const newLog: LedgerEntry = {
           round: r + 1,
-          kept: 10 - toLeft - toRight,
+          total: nextTotals[0],
           fromLeft: nextFromLeft[0],
           fromRight: nextFromRight[0],
-          gain: myGain,
-          totalAfter: nextTotals[0],
         };
 
         const isLast = r === 4;
@@ -714,8 +818,7 @@ export function App() {
       ? Math.max(0, Number(onChainGame.deadline) - nowSec)
       : null;
 
-  const sessionEthDisplay =
-    sessionBalWei !== null ? Number(formatEther(sessionBalWei)).toFixed(4) : "...";
+  const sessionEthDisplay = sessionBalWei !== null ? Number(formatEther(sessionBalWei)).toFixed(4) : "...";
 
   const deltaText = (cur: number, prev: number | null) => {
     if (prev === null) return "";
@@ -724,12 +827,88 @@ export function App() {
     return ` (= same as ${prev})`;
   };
 
+  const soloButtonLabel = (() => {
+    if (fundingSession) return "Funding session wallet...";
+    if (fhePreparing || txStage === 1) return "Preparing encryption...";
+    if (txStage === 2) return "Sending Solo Table tx...";
+    if (txStage === 3) return "Confirming on Sepolia...";
+    return useFastMode ? "⚡ Play Solo On-Chain (Fast Mode)" : "Play Solo On-Chain (MetaMask)";
+  })();
+
+  const renderTxProgressCard = () => {
+    if (txStage === 0 && !statusBanner) return null;
+    return (
+      <div className="card" style={{ padding: "14px 18px" }}>
+        <div className="flex-between" style={{ flexWrap: "wrap", gap: 8 }}>
+          <span style={{ fontWeight: 600, color: "var(--gold)" }}>{statusBanner ?? "Processing..."}</span>
+          {txHash && (
+            <a
+              href={`${ETHERSCAN_BASE}/tx/${txHash}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mono"
+              style={{ fontSize: 13, color: "var(--gold)" }}
+            >
+              View TX {txHash.slice(0, 10)}… ↗
+            </a>
+          )}
+        </div>
+        <div className="tx-progress-bar">
+          <div className={`tx-step ${txStage === 1 ? "active" : txStage > 1 ? "done" : ""}`}>1. Encrypting</div>
+          <div className={`tx-step ${txStage === 2 ? "active" : txStage > 2 ? "done" : ""}`}>2. Sending</div>
+          <div className={`tx-step ${txStage === 3 ? "active" : txStage > 3 ? "done" : ""}`}>3. Confirming (~12s)</div>
+          <div className={`tx-step ${txStage === 4 ? "done" : ""}`}>4. Resolved</div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderPrivateLedger = (entries: LedgerEntry[], totalNow: number, leftName: string, rightName: string) => {
+    return (
+      <div className="card" style={{ padding: "16px 20px" }}>
+        <div className="flex-between" style={{ flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <div className="eyebrow">🔒 Your Private Encrypted Ledger</div>
+            <div style={{ fontSize: 18, fontWeight: 700, color: "var(--gold)", marginTop: 2 }}>
+              🔒 Your total so far: <span className="mono">{totalNow}</span>{" "}
+              <span style={{ fontSize: 13, fontWeight: 400, color: "var(--text-secondary)" }}>
+                (only you can see this)
+              </span>
+            </div>
+          </div>
+        </div>
+        {entries.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
+            {[...entries].reverse().map((entry, idx, arr) => {
+              const prevEntry = arr[idx + 1] ?? null;
+              return (
+                <div key={entry.round} className="flex-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <span className="badge">
+                    🔒 Round {entry.round}: {leftName} gave you <strong>{entry.fromLeft}</strong>
+                    {deltaText(entry.fromLeft, prevEntry ? prevEntry.fromLeft : null)}
+                  </span>
+                  <span className="badge">
+                    🔒 Round {entry.round}: {rightName} gave you <strong>{entry.fromRight}</strong>
+                    {deltaText(entry.fromRight, prevEntry ? prevEntry.fromRight : null)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const latestOnChainTotal =
+    onChainLedger.length > 0 ? onChainLedger[onChainLedger.length - 1].total : 0;
+
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       {/* Topbar */}
       <header className="topbar">
         <div className="topbar-inner" style={{ maxWidth: 1200, margin: "0 auto", width: "100%" }}>
-          <div className="flex-row" style={{ gap: 10, cursor: "pointer" }} onClick={() => setMode("home")}>
+          <div className="flex-row" style={{ gap: 10, cursor: "pointer" }} onClick={goHome}>
             <span className="brand-title" style={{ fontSize: 20, fontWeight: 700, color: "var(--gold)" }}>
               Under the Table
             </span>
@@ -780,16 +959,33 @@ export function App() {
             color: "var(--text-primary)",
             padding: "12px 16px",
             borderRadius: 12,
-            maxWidth: 360,
+            maxWidth: 380,
             boxShadow: "0 12px 32px rgba(0,0,0,0.65)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
           }}
         >
-          {toast}
+          <div>{toast.message}</div>
+          {toast.txHash && (
+            <a
+              href={`${ETHERSCAN_BASE}/tx/${toast.txHash}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mono"
+              style={{ fontSize: 13, color: "var(--gold)" }}
+            >
+              View TX {toast.txHash.slice(0, 10)}… ↗
+            </a>
+          )}
         </div>
       )}
 
       {/* Main Content */}
-      <main className="main-content" style={{ maxWidth: 1200, width: "100%", margin: "0 auto", flex: 1, paddingTop: 24, paddingBottom: 40 }}>
+      <main
+        className="main-content"
+        style={{ maxWidth: 1200, width: "100%", margin: "0 auto", flex: 1, paddingTop: 24, paddingBottom: 40 }}
+      >
         {mode === "home" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 22, alignItems: "center" }}>
             <div style={{ textAlign: "center", maxWidth: 720, marginTop: 10 }}>
@@ -798,8 +994,8 @@ export function App() {
               </h1>
               <p style={{ fontSize: 16, color: "var(--text-secondary)", margin: "0 0 20px" }}>
                 3 seats, 5 rounds. Keep chips for <strong>1×</strong>, or give to neighbours for{" "}
-                <strong>2×</strong> (and <strong style={{ color: "var(--crimson)" }}>3× in Round 5</strong>).
-                Your split is FHE-encrypted—nobody sees who backed whom until the final reveal.
+                <strong>2×</strong> (and <strong style={{ color: "var(--crimson)" }}>3× in Round 5</strong>). Your
+                split is FHE-encrypted—nobody sees who backed whom until the final reveal.
               </p>
 
               {/* One big primary CTA */}
@@ -812,11 +1008,7 @@ export function App() {
                 >
                   ▶ Play now
                 </button>
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => setShowInlineRules((v) => !v)}
-                >
+                <button type="button" className="btn-ghost" onClick={() => setShowInlineRules((v) => !v)}>
                   {showInlineRules ? "Hide rules ▲" : "How to play ▼"}
                 </button>
               </div>
@@ -827,11 +1019,29 @@ export function App() {
                 <div className="eyebrow" style={{ marginBottom: 8 }}>
                   Quick Rules
                 </div>
-                <ul style={{ margin: 0, paddingLeft: 18, color: "var(--text-secondary)", fontSize: 15, lineHeight: 1.6 }}>
-                  <li>Each round you start with <strong>10 chips</strong>. Split them between Left, Right, and Kept.</li>
-                  <li><strong>Kept chips = 1×</strong>. <strong>Given chips = 2×</strong> in Rounds 1–4, and <strong>3×</strong> in Round 5!</li>
-                  <li>Bots have hidden FHE personalities: <strong>Generous</strong>, <strong>Grudger</strong>, or <strong>Snake</strong> (betrays in Round 5).</li>
-                  <li>After each round, you privately decrypt only your own running total and what each neighbour gave you.</li>
+                <ul
+                  style={{
+                    margin: 0,
+                    paddingLeft: 18,
+                    color: "var(--text-secondary)",
+                    fontSize: 15,
+                    lineHeight: 1.6,
+                  }}
+                >
+                  <li>
+                    Each round you start with <strong>10 chips</strong>. Split them between Left, Right, and Kept.
+                  </li>
+                  <li>
+                    <strong>Kept chips = 1×</strong>. <strong>Given chips = 2×</strong> in Rounds 1–4, and{" "}
+                    <strong>3×</strong> in Round 5!
+                  </li>
+                  <li>
+                    Bots have hidden FHE personalities: <strong>Generous</strong>, <strong>Grudger</strong>, or{" "}
+                    <strong>Snake</strong> (betrays in Round 5).
+                  </li>
+                  <li>
+                    After each round, you privately decrypt only your own running total and what each neighbour gave you.
+                  </li>
                 </ul>
               </div>
             )}
@@ -930,16 +1140,16 @@ export function App() {
                   type="button"
                   className="btn btn-primary"
                   style={{ width: "100%", padding: "12px 16px", fontWeight: 700 }}
-                  disabled={txStage > 0}
+                  disabled={isTxBusy || fundingSession}
                   onClick={handleStartSoloOnChain}
                 >
-                  {useFastMode ? "⚡ Play Solo On-Chain (Fast Mode)" : "Play Solo On-Chain (MetaMask)"}
+                  {soloButtonLabel}
                 </button>
                 <button
                   type="button"
                   className="btn-ghost"
                   style={{ width: "100%", padding: "12px 16px", fontWeight: 600 }}
-                  disabled={txStage > 0}
+                  disabled={isTxBusy}
                   onClick={handleCreateMultiplayer}
                 >
                   Open 3-Player Table
@@ -961,10 +1171,12 @@ export function App() {
                     color: "var(--text-primary)",
                   }}
                 />
-                <button type="button" className="btn-ghost" onClick={handleJoinById}>
+                <button type="button" className="btn-ghost" disabled={isTxBusy} onClick={handleJoinById}>
                   Join Table
                 </button>
               </div>
+
+              {renderTxProgressCard()}
             </div>
           </div>
         )}
@@ -974,7 +1186,7 @@ export function App() {
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div className="flex-between" style={{ flexWrap: "wrap", gap: 10 }}>
               <div className="flex-row" style={{ gap: 10, flexWrap: "wrap" }}>
-                <button type="button" className="btn-ghost" onClick={() => setMode("home")}>
+                <button type="button" className="btn-ghost" onClick={goHome}>
                   ← Back
                 </button>
                 <span
@@ -1007,41 +1219,10 @@ export function App() {
               isPractice={true}
             />
 
+            {renderPrivateLedger(practice.logs, practice.totals[0], "Bot A", "Bot B")}
+
             {practice.phase === 2 && (
               <>
-                {/* Private Encrypted Ledger */}
-                <div className="card" style={{ padding: "16px 20px" }}>
-                  <div className="flex-between" style={{ flexWrap: "wrap", gap: 10 }}>
-                    <div>
-                      <div className="eyebrow">🔒 Your Private Ledger</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "var(--gold)", marginTop: 2 }}>
-                        🔒 Your total so far: <span className="mono">{practice.totals[0]}</span>{" "}
-                        <span style={{ fontSize: 13, fontWeight: 400, color: "var(--text-secondary)" }}>
-                          (only you can see this)
-                        </span>
-                      </div>
-                    </div>
-                    {practice.logs.length > 0 && (
-                      <div className="flex-row" style={{ gap: 10, flexWrap: "wrap" }}>
-                        <span className="badge">
-                          🔒 Bot A gave you <strong>{practice.lastFromLeft[0]}</strong>
-                          {deltaText(
-                            practice.lastFromLeft[0],
-                            practice.logs.length > 1 ? practice.logs[practice.logs.length - 2].fromLeft : null
-                          )}
-                        </span>
-                        <span className="badge">
-                          🔒 Bot B gave you <strong>{practice.lastFromRight[0]}</strong>
-                          {deltaText(
-                            practice.lastFromRight[0],
-                            practice.logs.length > 1 ? practice.logs[practice.logs.length - 2].fromRight : null
-                          )}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
                 <ChipTray
                   toLeft={toLeft}
                   toRight={toRight}
@@ -1062,9 +1243,7 @@ export function App() {
                   disabled={practiceBusy}
                   onClick={handlePracticeSeal}
                 >
-                  {practiceBusy
-                    ? statusBanner ?? "Sealing Move..."
-                    : `🔒 Seal Round ${practice.round + 1} Move`}
+                  {practiceBusy ? (statusBanner ?? "Sealing Move...") : `🔒 Seal Round ${practice.round + 1} Move`}
                 </button>
               </>
             )}
@@ -1087,7 +1266,7 @@ export function App() {
                   <button type="button" className="btn btn-primary" onClick={startPractice}>
                     Play Practice Again
                   </button>
-                  <button type="button" className="btn-ghost" onClick={() => setMode("home")}>
+                  <button type="button" className="btn-ghost" onClick={goHome}>
                     Play Real FHE On-Chain →
                   </button>
                 </div>
@@ -1122,7 +1301,7 @@ export function App() {
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div className="flex-between" style={{ flexWrap: "wrap", gap: 10 }}>
               <div className="flex-row" style={{ gap: 10 }}>
-                <button type="button" className="btn-ghost" onClick={() => setMode("home")}>
+                <button type="button" className="btn-ghost" onClick={goHome}>
                   ← Lobby
                 </button>
                 <span className="badge mono">Table #{gameId}</span>
@@ -1137,10 +1316,10 @@ export function App() {
                   type="button"
                   className="btn-ghost"
                   style={{ fontSize: 13 }}
-                  disabled={withdrawingSession}
+                  disabled={withdrawingSession || !sessionBalWei || sessionBalWei === 0n}
                   onClick={handleWithdrawSession}
                 >
-                  Withdraw leftover to my wallet
+                  {withdrawingSession ? "Withdrawing..." : "Withdraw leftover to my wallet"}
                 </button>
               )}
             </div>
@@ -1173,71 +1352,18 @@ export function App() {
                   />
                 )}
 
-                {/* 4-stage tx progress bar */}
-                {(txStage > 0 || statusBanner) && (
-                  <div className="card" style={{ padding: "14px 18px" }}>
-                    <div className="flex-between" style={{ flexWrap: "wrap", gap: 8 }}>
-                      <span style={{ fontWeight: 600, color: "var(--gold)" }}>
-                        {statusBanner ?? "Processing..."}
-                      </span>
-                      {txHash && (
-                        <a
-                          href={`${ETHERSCAN_BASE}/tx/${txHash}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mono"
-                          style={{ fontSize: 13, color: "var(--gold)" }}
-                        >
-                          View TX {txHash.slice(0, 10)}… ↗
-                        </a>
-                      )}
-                    </div>
-                    <div className="tx-progress-bar">
-                      <div className={`tx-step ${txStage === 1 ? "active" : txStage > 1 ? "done" : ""}`}>
-                        1. Encrypting
-                      </div>
-                      <div className={`tx-step ${txStage === 2 ? "active" : txStage > 2 ? "done" : ""}`}>
-                        2. Sending
-                      </div>
-                      <div className={`tx-step ${txStage === 3 ? "active" : txStage > 3 ? "done" : ""}`}>
-                        3. Confirming (~12s)
-                      </div>
-                      <div className={`tx-step ${txStage === 4 ? "done" : ""}`}>
-                        4. Resolved
-                      </div>
-                    </div>
-                  </div>
-                )}
+                {renderTxProgressCard()}
+
+                {onChainGame.phase >= 2 &&
+                  renderPrivateLedger(
+                    onChainLedger,
+                    latestOnChainTotal,
+                    seatNames[(mySeat + 1) % 3],
+                    seatNames[(mySeat + 2) % 3],
+                  )}
 
                 {onChainGame.phase === 2 && (
                   <>
-                    <div className="card" style={{ padding: "16px 20px" }}>
-                      <div className="flex-between" style={{ flexWrap: "wrap", gap: 10 }}>
-                        <div>
-                          <div className="eyebrow">🔒 Your Private Encrypted Ledger</div>
-                          <div style={{ fontSize: 18, fontWeight: 700, color: "var(--gold)", marginTop: 2 }}>
-                            🔒 Your total so far:{" "}
-                            <span className="mono">{myPrivate ? myPrivate.total : "0"}</span>{" "}
-                            <span style={{ fontSize: 13, fontWeight: 400, color: "var(--text-secondary)" }}>
-                              (only you can see this)
-                            </span>
-                          </div>
-                        </div>
-                        {myPrivate && onChainGame.round > 0 && (
-                          <div className="flex-row" style={{ gap: 10, flexWrap: "wrap" }}>
-                            <span className="badge">
-                              🔒 {seatNames[(mySeat + 1) % 3]} gave you <strong>{myPrivate.fromLeft}</strong>
-                              {deltaText(myPrivate.fromLeft, myPrivate.prevFromLeft)}
-                            </span>
-                            <span className="badge">
-                              🔒 {seatNames[(mySeat + 2) % 3]} gave you <strong>{myPrivate.fromRight}</strong>
-                              {deltaText(myPrivate.fromRight, myPrivate.prevFromRight)}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
                     <ChipTray
                       toLeft={toLeft}
                       toRight={toRight}
@@ -1247,7 +1373,7 @@ export function App() {
                       }}
                       leftLabel={seatNames[(mySeat + 1) % 3]}
                       rightLabel={seatNames[(mySeat + 2) % 3]}
-                      disabled={txStage > 0 || (onChainGame.submittedMask & (1 << mySeat)) !== 0}
+                      disabled={isTxBusy || (onChainGame.submittedMask & (1 << mySeat)) !== 0}
                       round={onChainGame.round}
                     />
 
@@ -1255,12 +1381,14 @@ export function App() {
                       type="button"
                       className="btn btn-primary"
                       style={{ width: "100%", padding: "14px", fontSize: 17, fontWeight: 700 }}
-                      disabled={txStage > 0 || (onChainGame.submittedMask & (1 << mySeat)) !== 0}
+                      disabled={isTxBusy || (onChainGame.submittedMask & (1 << mySeat)) !== 0}
                       onClick={handleSubmitOnChainMove}
                     >
                       {(onChainGame.submittedMask & (1 << mySeat)) !== 0
                         ? "Waiting for other players..."
-                        : `🔒 Encrypt & Seal Round ${onChainGame.round + 1} Move`}
+                        : isTxBusy
+                          ? (statusBanner ?? "Processing move...")
+                          : `🔒 Encrypt & Seal Round ${onChainGame.round + 1} Move`}
                     </button>
                   </>
                 )}
@@ -1273,10 +1401,10 @@ export function App() {
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={txStage > 0}
+                      disabled={isTxBusy}
                       onClick={() => handleFinalizeOnChain(gameId)}
                     >
-                      Reveal 7 Packed Handles & Verify On-Chain
+                      {isTxBusy ? (statusBanner ?? "Finalizing...") : "Reveal 7 Packed Handles & Verify On-Chain"}
                     </button>
                   </div>
                 )}

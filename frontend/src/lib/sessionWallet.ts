@@ -60,19 +60,41 @@ export async function withdrawSessionWallet(
   const sessionClient = getSessionWalletClient();
   const account = getSessionAccount();
   const bal = await publicClient.getBalance({ address: account.address });
-  const gasPrice = await publicClient.getGasPrice();
-  const fee = 21000n * (gasPrice + gasPrice / 4n);
+  if (bal === 0n) {
+    throw new Error("Session balance is 0 ETH.");
+  }
+
+  const estimated = await publicClient.estimateGas({
+    account: account.address,
+    to: toAddress,
+    value: 1n,
+  });
+  const gas = (estimated * 120n + 99n) / 100n;
+
+  const fees = await publicClient.estimateFeesPerGas().catch(() => null);
+  const rawMaxFee = fees?.maxFeePerGas ?? (await publicClient.getGasPrice());
+  const maxFeePerGas = (rawMaxFee * 120n) / 100n;
+  const rawPriority = fees?.maxPriorityFeePerGas ?? 1_000_000n;
+  const maxPriorityFeePerGas = rawPriority > maxFeePerGas ? maxFeePerGas : rawPriority;
+
+  const fee = gas * maxFeePerGas;
   if (bal <= fee) {
     throw new Error("Session balance is too low to cover gas.");
   }
+
   const sendVal = bal - fee;
   const hash = await sessionClient.sendTransaction({
     account,
     chain: sepolia,
     to: toAddress,
     value: sendVal,
-    gas: 21000n,
+    gas,
+    maxFeePerGas,
+    maxPriorityFeePerGas,
   });
-  await publicClient.waitForTransactionReceipt({ hash });
+  const rc = await publicClient.waitForTransactionReceipt({ hash });
+  if (rc.status !== "success") {
+    throw new Error("Withdraw transaction reverted on-chain.");
+  }
   return { hash, amountEth: formatEther(sendVal) };
 }

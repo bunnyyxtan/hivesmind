@@ -5,20 +5,41 @@ import type { PublicClient, WalletClient } from "viem";
 
 let sdkInstance: ZamaSDK | null = null;
 let sdkAddress: string | null = null;
+let sdkPromise: Promise<ZamaSDK> | null = null;
+
+export function isZamaSDKReady(userAddress?: string): boolean {
+  if (!sdkInstance) return false;
+  if (!userAddress) return true;
+  return sdkAddress === userAddress.toLowerCase();
+}
 
 export async function getZamaSDK(publicClient: PublicClient, walletClient: WalletClient): Promise<ZamaSDK> {
   const addr = walletClient.account?.address?.toLowerCase() ?? "";
   if (sdkInstance && sdkAddress === addr) return sdkInstance;
-  const config = createConfig({
-    chains: [zamaSepolia],
-    publicClient,
-    walletClient,
-    relayers: { [zamaSepolia.id]: web() },
-    storage: indexedDBStorage,
-  });
-  sdkInstance = new ZamaSDK(config);
+  if (sdkPromise && sdkAddress === addr) return sdkPromise;
+
   sdkAddress = addr;
-  return sdkInstance;
+  sdkPromise = (async () => {
+    try {
+      const config = createConfig({
+        chains: [zamaSepolia],
+        publicClient,
+        walletClient,
+        relayers: { [zamaSepolia.id]: web() },
+        storage: indexedDBStorage,
+      });
+      const instance = new ZamaSDK(config);
+      sdkInstance = instance;
+      return instance;
+    } catch (err) {
+      sdkAddress = null;
+      throw err;
+    } finally {
+      sdkPromise = null;
+    }
+  })();
+
+  return sdkPromise;
 }
 
 export async function withRelayerRetry<T>(fn: () => Promise<T>, tries = 4): Promise<T> {

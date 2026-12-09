@@ -1,6 +1,8 @@
 import { ethers, deployments, fhevm } from "hardhat";
 import { FhevmType } from "@fhevm/hardhat-plugin";
 
+const METAMASK_7702_DELEGATOR = "0x63c0c19a282a1b52b07dd5a65b58948a07dae32b";
+
 async function withRetry<T>(label: string, fn: () => Promise<T>, tries = 6): Promise<T> {
   let lastErr: unknown;
   for (let i = 0; i < tries; i++) {
@@ -26,6 +28,25 @@ async function main() {
   console.log("Main wallet:", deployer.address);
   const startBal = await ethers.provider.getBalance(deployer.address);
   console.log("Main balance:", ethers.formatEther(startBal), "ETH");
+
+  // Create an ephemeral EIP-7702 owner delegated to MetaMask's Sepolia DeleGator
+  const eip7702Owner = ethers.Wallet.createRandom(ethers.provider);
+  const auth = await eip7702Owner.authorize({
+    address: METAMASK_7702_DELEGATOR,
+    chainId: 11155111,
+  });
+  const authTx = await deployer.sendTransaction({
+    to: eip7702Owner.address,
+    value: 0n,
+    type: 4,
+    authorizationList: [auth],
+  });
+  await authTx.wait();
+  const delegatedCode = await ethers.provider.getCode(eip7702Owner.address);
+  console.log(`[EIP-7702] Owner: ${eip7702Owner.address} | code: ${delegatedCode} | tx: ${authTx.hash}`);
+  if (!delegatedCode.toLowerCase().startsWith(`0xef0100${METAMASK_7702_DELEGATOR.slice(2).toLowerCase()}`)) {
+    throw new Error(`Expected EIP-7702 delegation prefix, got ${delegatedCode}`);
+  }
 
   // Fast Mode: create ephemeral session wallet and fund it once
   const sessionWallet = ethers.Wallet.createRandom(ethers.provider);
@@ -77,19 +98,17 @@ async function main() {
     const rc = await tx.wait();
     console.log(`submitMove R${r + 1} (${toLeft},${toRight}) TX: ${tx.hash} | gasUsed: ${rc?.gasUsed}`);
 
-    if (r < 4) {
-      const [totalH, leftH, rightH] = await sessionGame.myHandles(gameId);
-      const total = await withRetry(`decrypt total R${r + 1}`, () =>
-        fhevm.userDecryptEuint(FhevmType.euint16, totalH, addr, sessionWallet),
-      );
-      const fromL = await withRetry(`decrypt left R${r + 1}`, () =>
-        fhevm.userDecryptEuint(FhevmType.euint8, leftH, addr, sessionWallet),
-      );
-      const fromR = await withRetry(`decrypt right R${r + 1}`, () =>
-        fhevm.userDecryptEuint(FhevmType.euint8, rightH, addr, sessionWallet),
-      );
-      console.log(`  -> Private ledger R${r + 1}: total=${total}, fromBotA=${fromL}, fromBotB=${fromR}`);
-    }
+    const [totalH, leftH, rightH] = await sessionGame.myHandles(gameId);
+    const total = await withRetry(`decrypt total R${r + 1}`, () =>
+      fhevm.userDecryptEuint(FhevmType.euint16, totalH, addr, sessionWallet),
+    );
+    const fromL = await withRetry(`decrypt left R${r + 1}`, () =>
+      fhevm.userDecryptEuint(FhevmType.euint8, leftH, addr, sessionWallet),
+    );
+    const fromR = await withRetry(`decrypt right R${r + 1}`, () =>
+      fhevm.userDecryptEuint(FhevmType.euint8, rightH, addr, sessionWallet),
+    );
+    console.log(`  -> Private ledger R${r + 1}: total=${total}, fromBotA=${fromL}, fromBotB=${fromR}`);
   }
 
   // 3. 7-handle public decrypt + finalize
@@ -107,21 +126,57 @@ async function main() {
   console.log("Bot Personalities (0=Generous,1=Grudger,2=Snake):", result.botPersonas.map(Number));
   console.log("Winners Mask:", Number(result.winnersMask));
 
-  // 4. Sweep leftover ETH back to main wallet
+  // 4. Withdraw leftover ETH from sessionWallet -> EIP-7702 delegated account using dynamic estimateGas * 1.2
   const remBal = await ethers.provider.getBalance(sessionWallet.address);
+  const estGas = await ethers.provider.estimateGas({
+    from: sessionWallet.address,
+    to: eip7702Owner.address,
+    value: 1n,
+  });
+  const gasLimit = (estGas * 120n + 99n) / 100n;
   const feeData = await ethers.provider.getFeeData();
-  const gasPrice = feeData.maxFeePerGas ?? ethers.parseUnits("2", "gwei");
-  const sweepCost = 21000n * gasPrice;
-  if (remBal > sweepCost) {
-    const sweepTx = await sessionWallet.sendTransaction({
-      to: deployer.address,
-      value: remBal - sweepCost,
-      gasLimit: 21000n,
-      maxFeePerGas: gasPrice,
-      maxPriorityFeePerGas: feeData.maxPriorityFeePerGas ?? gasPrice,
+  const rawMaxFee = feeData.maxFeePerGas ?? feeData.gasPrice ?? ethers.parseUnits("2", "gwei");
+  const maxFeePerGas = (rawMaxFee * 120n) / 100n;
+  const rawPriority = feeData.maxPriorityFeePerGas ?? 1_000_000n;
+  const maxPriorityFeePerGas = rawPriority > maxFeePerGas ? maxFeePerGas : rawPriority;
+  const fee = gasLimit * maxFeePerGas;
+
+  if (remBal > fee) {
+    const sendVal = remBal - fee;
+    const withdrawTx = await sessionWallet.sendTransaction({
+      to: eip7702Owner.address,
+      value: sendVal,
+      gasLimit,
+      maxFeePerGas,
+      maxPriorityFeePerGas,
     });
-    await sweepTx.wait();
-    console.log(`Sweep leftover TX: ${sweepTx.hash} (${ethers.formatEther(remBal - sweepCost)} ETH returned)`);
+    const withdrawRc = await withdrawTx.wait();
+    console.log(
+      `\nWithdraw to EIP-7702 TX: ${withdrawTx.hash} | estimatedGas: ${estGas} | gasLimit: ${gasLimit} | gasUsed: ${withdrawRc?.gasUsed} | amount: ${ethers.formatEther(sendVal)} ETH`,
+    );
+
+    // 5. Sweep back from eip7702Owner -> deployer to preserve deployer Sepolia ETH
+    const ownerBal = await ethers.provider.getBalance(eip7702Owner.address);
+    const sweepEst = await ethers.provider.estimateGas({
+      from: eip7702Owner.address,
+      to: deployer.address,
+      value: 1n,
+    });
+    const sweepGas = (sweepEst * 120n + 99n) / 100n;
+    const sweepFee = sweepGas * maxFeePerGas;
+    if (ownerBal > sweepFee) {
+      const sweepBackTx = await eip7702Owner.sendTransaction({
+        to: deployer.address,
+        value: ownerBal - sweepFee,
+        gasLimit: sweepGas,
+        maxFeePerGas,
+        maxPriorityFeePerGas,
+      });
+      await sweepBackTx.wait();
+      console.log(
+        `Sweep EIP-7702 -> deployer TX: ${sweepBackTx.hash} (${ethers.formatEther(ownerBal - sweepFee)} ETH)`,
+      );
+    }
   }
 }
 
