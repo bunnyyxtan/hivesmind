@@ -1,5 +1,7 @@
 # Under the Table
 
+> This project is not audited, endorsed or operated by Zama. Use at your own risk.
+
 [![CI](https://github.com/bunnyyxtan/under-the-table/actions/workflows/ci.yml/badge.svg)](https://github.com/bunnyyxtan/under-the-table/actions/workflows/ci.yml)
 ![Solidity](https://img.shields.io/badge/Solidity-0.8.27-363636?logo=solidity)
 ![FHEVM](https://img.shields.io/badge/Zama-FHEVM%20v0.11-F4C542)

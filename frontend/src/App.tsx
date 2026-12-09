@@ -1322,7 +1322,7 @@ export function App() {
             GitHub Repository
           </a>
         </div>
-        <div>Confidential multi-party game protocol powered by Zama FHEVM on Ethereum Sepolia.</div>
+        <div>This project is not audited, endorsed or operated by Zama. Use at your own risk.</div>
       </footer>
 
       <HowItWorksModal open={showHowItWorks} onClose={() => setShowHowItWorks(false)} />
