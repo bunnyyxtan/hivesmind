@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Dialog } from "./components/Dialog";
+import { Mark } from "./components/art";
 import { Home } from "./components/Home";
 import { Setup } from "./components/Setup";
 import { Table } from "./components/Table";
@@ -98,7 +99,9 @@ export function App() {
     <div className="app">
       <header className="topbar">
         <button type="button" className="brand" onClick={goHome}>
-          Under the Table
+          <Mark />
+          Hivesmind
+          <span>Under the Table</span>
         </button>
         <nav>
           <button type="button" className="btn btn-quiet" aria-pressed={!muted} onClick={toggleSound}>
@@ -108,7 +111,13 @@ export function App() {
             How to play
           </button>
           <button type="button" className="btn" onClick={openSetup}>
-            {chain.address ? `${chain.address.slice(0, 6)}…${chain.address.slice(-4)}` : "Play on Sepolia"}
+            {chain.address ? (
+              `${chain.address.slice(0, 6)}…${chain.address.slice(-4)}`
+            ) : (
+              <span>
+                Play<span className="wide-only"> on Sepolia</span>
+              </span>
+            )}
           </button>
         </nav>
       </header>

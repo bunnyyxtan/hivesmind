@@ -37,7 +37,8 @@ export function Finale({ view, result, guesses, onPlayAgain, onLeave }: FinalePr
   const guessed = bots.filter((s) => guesses[s] !== undefined).length;
 
   const score = seated ? `I scored ${result.totals[me]} in` : "Watch a game of";
-  const shareText = `${score} Under the Table, a betrayal game where every move stays encrypted on @zama. ${iWon ? "I took the table." : ""}`.trim();
+  const shareText =
+    `${score} Under the Table by Hivesmind: a betrayal game where every move stays encrypted on @zama. ${iWon ? "I took the table." : ""}`.trim();
   const share = `https://x.com/intent/post?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(window.location.origin)}`;
 
   useEffect(() => {
@@ -97,7 +98,12 @@ export function Finale({ view, result, guesses, onPlayAgain, onLeave }: FinalePr
           </thead>
           <tbody>
             {result.moves.map((moves, r) => (
-              <motion.tr key={r} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.6 + r * 0.15 }}>
+              <motion.tr
+                key={r}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 0.6 + r * 0.15 }}
+              >
                 <th scope="row">
                   {r + 1}
                   <small>×{HANDSHAKE[r]}</small>

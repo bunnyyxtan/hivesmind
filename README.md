@@ -1,4 +1,4 @@
-# Under the Table
+# Hivesmind: Under the Table
 
 > This project is not audited, endorsed or operated by Zama. Use at your own risk.
 
@@ -12,7 +12,7 @@
 Sepolia). Three seats allocate encrypted chips across five rounds with a handshake bonus that pays only when both
 partners give, and a verifiable 7-handle KMS threshold reveal.
 
-- **Live Web Client:** https://under-the-table.bunnyyxtan.workers.dev
+- **Live Web Client:** https://hivesmind.xyz
 - **Sepolia Contract (`UnderTheTable`):**
   [`0x220FA10F3CcC87D954DB4AEF9175869d843b8B78`](https://sepolia.etherscan.io/address/0x220FA10F3CcC87D954DB4AEF9175869d843b8B78)
 - **Architecture Specification:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)

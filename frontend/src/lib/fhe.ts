@@ -55,6 +55,11 @@ export async function withRelayerRetry<T>(fn: () => Promise<T>, tries = 4): Prom
   throw lastErr;
 }
 
+/** Loads the keys and the worker ahead of the first move, so round 1 is not the slow one. Failure is harmless. */
+export function warmEncryption(sdk: ZamaSDK, contractAddress: `0x${string}`, userAddress: `0x${string}`): void {
+  void sdk.encrypt({ values: [{ value: 0n, type: "euint8" }], contractAddress, userAddress }).catch(() => {});
+}
+
 export async function encryptMove(
   sdk: ZamaSDK,
   toLeft: number,

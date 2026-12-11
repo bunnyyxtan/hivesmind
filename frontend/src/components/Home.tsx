@@ -14,10 +14,12 @@ export function Home({ onLearn, onPractice, onChain }: HomeProps) {
     <div className="home">
       <section className="hero">
         <div className="hero-copy">
-          <h1>Under the Table</h1>
+          <h1>
+            Hivesmind <span>Under the Table</span>
+          </h1>
           <p>
-            Three players, ten chips each, five rounds. Pass chips in secret. A handshake pays only if both of you reach,
-            and nobody can see the other hand.
+            Three minds, one table, no peeking. Three players, ten chips each, five rounds. Pass chips in secret. A
+            handshake pays only if both of you reach, and nobody can see the other hand.
           </p>
           <div className="hero-actions">
             <button type="button" className="btn btn-primary" onClick={onLearn}>
@@ -67,10 +69,10 @@ export function Home({ onLearn, onPractice, onChain }: HomeProps) {
       <section className="why" aria-labelledby="why-title">
         <h2 id="why-title">Why this needs encryption</h2>
         <p>
-          On a public chain every gift and score is visible, so betrayal is seen coming. Here moves are encrypted in your
-          browser, the contract scores them without ever decrypting, and the bots decide on ciphertext too. Each player
-          can read only their own tally until the last round, when the whole game is revealed with a proof the contract
-          checks.
+          On a public chain every gift and score is visible, so betrayal is seen coming. Here moves are encrypted in
+          your browser, the contract scores them without ever decrypting, and the bots decide on ciphertext too. Each
+          player can read only their own tally until the last round, when the whole game is revealed with a proof the
+          contract checks.
         </p>
       </section>
     </div>

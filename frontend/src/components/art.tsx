@@ -37,3 +37,19 @@ export function Chips({ count, tone }: { count: number; tone: SeatTone }) {
     </span>
   );
 }
+
+/** The Hivesmind peeker: someone looking sideways over the table edge. Same drawing as public/favicon.svg. */
+export function Mark() {
+  return (
+    <svg className="mark" viewBox="0 0 100 80" aria-hidden="true">
+      <path d="M14 66V46C14 20 30 8 50 8s36 12 36 38v20Z" fill="var(--ink)" />
+      <ellipse cx="37" cy="40" rx="10" ry="12" fill="var(--paper)" />
+      <ellipse cx="63" cy="40" rx="10" ry="12" fill="var(--paper)" />
+      <circle cx="42" cy="43" r="5" fill="var(--ink)" />
+      <circle cx="68" cy="43" r="5" fill="var(--ink)" />
+      <rect y="64" width="100" height="10" rx="2" fill="var(--red)" />
+      <circle cx="22" cy="64" r="8" fill="var(--ink)" />
+      <circle cx="78" cy="64" r="8" fill="var(--ink)" />
+    </svg>
+  );
+}

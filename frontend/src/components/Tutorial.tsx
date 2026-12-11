@@ -64,8 +64,8 @@ const STEPS: { title: string; body: ReactNode }[] = [
           Vesper's score <Redacted label="Hidden" />
         </p>
         <p>
-          You decide at the same time as the others. Afterwards you learn only what reached you. Scores stay hidden until
-          the end, even on the blockchain, because your move is encrypted before it leaves your browser.
+          You decide at the same time as the others. Afterwards you learn only what reached you. Scores stay hidden
+          until the end, even on the blockchain, because your move is encrypted before it leaves your browser.
         </p>
       </>
     ),

@@ -22,10 +22,10 @@ const START: Move = { left: 3, right: 3 };
 /** One tip per round of the guided game, indexed by rounds already settled. */
 const TIPS = [
   "Use the − and + buttons to split your chips. You don't know these two yet, so try 3 each, then press Seal and pass.",
-  "Your notebook shows what each one sent you. Send more to whoever reached back: only the smaller gift pays.",
-  "Read the three personalities under “Who are they?” and tick your guess for each bot.",
-  "Handshakes now pay 3 a chip. Put more behind your best partner.",
-  "Last round, 4 a chip. Some bots keep everything now, so check your guess before you trust them.",
+  "Did one send you only 1? That's a Loyalist: it moves to whoever gives it most. Give it 5 and the other 4. If neither did, stay at 3 each.",
+  "Hold the same split: switching every round loses a Loyalist. Then tick who you think they are.",
+  "Handshakes pay 3 a chip now. Keep holding your split.",
+  "Last round. A bot that opened with 3 or more keeps everything now, so give it nothing.",
 ];
 
 interface TableProps {

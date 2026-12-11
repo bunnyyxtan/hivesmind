@@ -88,12 +88,52 @@ a {
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   background: none;
   border: 0;
   color: inherit;
   font: 600 18px var(--ui);
   cursor: pointer;
   white-space: nowrap;
+}
+
+.brand {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.brand span {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--ink-3);
+}
+
+.mark {
+  width: 40px;
+  height: 32px;
+}
+
+@media (max-width: 640px) {
+  .brand span {
+    display: none;
+  }
+
+  .topbar {
+    gap: 8px;
+  }
+
+  .topbar nav .btn {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+
+  .wide-only {
+    display: none;
+  }
 }
 
 .footer {
@@ -338,6 +378,15 @@ a {
   line-height: 0.96;
   letter-spacing: -0.035em;
   margin-bottom: 24px;
+}
+
+.hero h1 span {
+  display: block;
+  margin-top: 12px;
+  font-size: 0.38em;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--red);
 }
 
 .hero p {

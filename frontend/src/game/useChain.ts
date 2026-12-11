@@ -4,7 +4,7 @@ import { createWalletClient, custom, formatEther, type WalletClient } from "viem
 import { sepolia } from "viem/chains";
 import { useAccount, useConnect, useDisconnect, useWalletClient } from "wagmi";
 import { clampMove, type Move, type Triple } from "../../../shared/engine";
-import { decryptPublicHandles, decryptUserHandles, encryptMove, getZamaSDK } from "../lib/fhe";
+import { decryptPublicHandles, decryptUserHandles, encryptMove, getZamaSDK, warmEncryption } from "../lib/fhe";
 import { ensureSepoliaChain, getEthereumProvider } from "../lib/network";
 import {
   fundSessionWallet,
@@ -154,7 +154,8 @@ export function useChain({ onNotice, onNoWallet }: ChainOptions) {
         client = main;
       }
       step("encrypt", "Starting encryption in your browser");
-      await getZamaSDK(sepoliaPublicClient, client);
+      const sdk = await getZamaSDK(sepoliaPublicClient, client);
+      if (client.account) warmEncryption(sdk, GAME_ADDRESS, client.account.address);
       step("send", "Dealing two bots with secret personalities");
       const receipt = await send(
         client,
