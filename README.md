@@ -9,12 +9,12 @@
 ![License](https://img.shields.io/badge/License-BSD--3--Clause--Clear-blue)
 
 **Under the Table** is a confidential multi-party trust and betrayal game protocol built on **Zama FHEVM** (Ethereum
-Sepolia). Three seats allocate encrypted chips across five rounds with asymmetric payoff multipliers (`1×` kept, `2×`
-received in Rounds 1–4, `3×` in Round 5) and a verifiable 7-handle KMS threshold reveal.
+Sepolia). Three seats allocate encrypted chips across five rounds with a handshake bonus that pays only when both
+partners give, and a verifiable 7-handle KMS threshold reveal.
 
 - **Live Web Client:** https://under-the-table.bunnyyxtan.workers.dev
 - **Sepolia Contract (`UnderTheTable`):**
-  [`0x2541aF53E5cC44f59Ea264604BEEc7B0b6eD181F`](https://sepolia.etherscan.io/address/0x2541aF53E5cC44f59Ea264604BEEc7B0b6eD181F)
+  [`0x220FA10F3CcC87D954DB4AEF9175869d843b8B78`](https://sepolia.etherscan.io/address/0x220FA10F3CcC87D954DB4AEF9175869d843b8B78)
 - **Architecture Specification:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ---
@@ -46,15 +46,15 @@ participants can observe and front-run counterparty allocations on-chain.
 - **Allocation & Clamping:** Each seat starts every round with `10` chips and submits encrypted `(toLeft, toRight)`
   values. The contract enforces `validL = min(rawL, 10)` and `validR = min(rawR, 10 - validL)`, deriving
   `kept = 10 - validL - validR`.
-- **Payoff Multipliers:**
-  - Kept chips score **`1×`** for the sender.
-  - Received chips score **`2×`** for the receiver in Rounds 1–4, and **`3×`** in Round 5.
+- **Scoring:** a kept chip is 1 point and a received chip is 1 point. On top, each pair scores a **handshake**:
+  `min(what A sent B, what B sent A)` times `2, 2, 3, 3, 4` over the five rounds, paid to both. Giving only pays if the
+  other side gives too, and neither can see the other's move.
 - **Autonomous FHE Counterparties (Solo Mode):** `createSoloGame` draws two encrypted bot personalities
   (`FHE.rem(FHE.randEuint8(), 3)`):
-  - **Generous (`0`):** Shares broadly with both neighbours and tips extra toward whoever sent more last round.
-  - **Grudger (`1`):** Reciprocates neighbours who sent `> 0` chips last round, and zeroes out anyone who sent `0`.
-  - **Snake (`2`):** Cooperates warmly in Rounds 1–4 to cultivate trust, then keeps all 10 chips `(0, 0)` in Round 5's
-    `3×` finale.
+  - **Loyalist (`0`):** Opens with the other bot, then gives 7 or 8 to whoever sent it more and 1 to the other. Never
+    keeps everything.
+  - **Kingmaker (`1`):** Gives 4 or 5 to whoever has the lower score and 3 to the other. Keeps all ten in Round 5.
+  - **Mirror (`2`):** Opens by courting the human, then returns what it received plus two. Keeps all ten in Round 5.
 
 ---
 
@@ -72,7 +72,7 @@ under-the-table/
 ├── scripts/
 │   └── playSepolia.ts                 # End-to-end Sepolia Fast-Mode runner & gas profiler
 ├── test/
-│   ├── UnderTheTable.ts               # 18 FHEVM mock unit & integration tests
+│   ├── UnderTheTable.ts               # 24 FHEVM mock unit & integration tests
 │   └── UnderTheTableSepolia.ts        # Sepolia deployment smoke test
 ├── frontend/                          # React + Vite + wagmi + @zama-fhe/sdk web client
 ├── SECURITY.md                        # Threat model & cryptographic invariants
@@ -81,24 +81,18 @@ under-the-table/
 
 ---
 
-## Deployments & Gas Benchmarks
+## Deployments & Gas
 
-Verified on Ethereum Sepolia via [`scripts/playSepolia.ts`](scripts/playSepolia.ts) against
-[`0x2541aF53E5cC44f59Ea264604BEEc7B0b6eD181F`](https://sepolia.etherscan.io/address/0x2541aF53E5cC44f59Ea264604BEEc7B0b6eD181F):
+Deployed on Ethereum Sepolia:
+[`0x220FA10F3CcC87D954DB4AEF9175869d843b8B78`](https://sepolia.etherscan.io/address/0x220FA10F3CcC87D954DB4AEF9175869d843b8B78)
 
-| Operation                     | Transaction Hash                                                                                                               |     Gas Used |
-| :---------------------------- | :----------------------------------------------------------------------------------------------------------------------------- | -----------: |
-| Deploy `UnderTheTable`        | [`0xe9ab73b7...ca405af`](https://sepolia.etherscan.io/tx/0xe9ab73b74292fcf7ac90a9eab5c25578e8df0cf3b9ebe13ee50097e4eca405af)   | `21,841,708` |
-| `createSoloGame(#1)`          | [`0xba1d4c83...61317a6e`](https://sepolia.etherscan.io/tx/0xba1d4c8338919c562d3ebafdca2498fe905fafd5cfd33f7ccae248ac61317a6e)  |  `2,695,144` |
-| `submitMove` R1 `(5,3)`       | [`0x670e0e44...724706288`](https://sepolia.etherscan.io/tx/0x670e0e4472b218b917c2581915c12c70e338e8d2081728b2a5fc440724706288) |  `4,224,916` |
-| `submitMove` R2 `(7,1)`       | [`0xeec64d09...d25ac163`](https://sepolia.etherscan.io/tx/0xeec64d09c595e052ce17e2c7a9c5cc5537e3dc7c90b7464d4b27f2f8d25ac163)  |  `3,962,120` |
-| `submitMove` R3 `(6,2)`       | [`0x0cd712ab...639d31d`](https://sepolia.etherscan.io/tx/0x0cd712abd99460a27d22f64a53210939fc0bd8dae1340097195cf057f639d31d)   |  `3,962,140` |
-| `submitMove` R4 `(4,4)`       | [`0x06f245d8...96877b1`](https://sepolia.etherscan.io/tx/0x06f245d8d893f9ed16ea98316512e178cb6c68ef1a73ce064c04ed7bc96877b1)   |  `3,962,140` |
-| `submitMove` R5 `(0,0)`       | [`0xc9d929e1...81e7e57`](https://sepolia.etherscan.io/tx/0xc9d929e19647b302fd03d126d912cc62d05bde1d888edd0dd5208183181e7e57)   |  `4,668,509` |
-| `finalize` (7 packed handles) | [`0x2d247a6d...c120572`](https://sepolia.etherscan.io/tx/0x2d247a6d256b26ff757f4423e2f40f8a3c23a8621c38b408d8fc04327c120572)   |    `855,037` |
+| Operation              | Transaction                                                                                                                   |     Gas Used |
+| :--------------------- | :---------------------------------------------------------------------------------------------------------------------------- | -----------: |
+| Deploy `UnderTheTable` | [`0x28a6cd36...82e493e7`](https://sepolia.etherscan.io/tx/0x28a6cd36c02ad9a452a6cdecde654f698c4df330715ffac9c929750e82e493e7) | `24,127,412` |
 
-- **Session Gas Budget:** ~`0.025 Sepolia ETH` covers a full 5-round Solo table and `finalize` (supported natively in
-  Fast Mode via an ephemeral browser session key with one-click ETH sweep back to the user's primary wallet).
+- Per-move gas for a full game can be measured with [`scripts/playSepolia.ts`](scripts/playSepolia.ts).
+- **Session key:** Fast Mode tops up `0.025` Sepolia ETH to a browser key so Solo moves sign automatically, with a
+  one-click withdrawal of the remainder.
 
 ---
 
@@ -109,7 +103,7 @@ Verified on Ethereum Sepolia via [`scripts/playSepolia.ts`](scripts/playSepolia.
 ```bash
 npm ci
 npm run compile
-npm test          # 18 FHEVM mock unit & integration tests
+npm test          # 24 FHEVM mock unit & integration tests
 npm run lint      # Solhint, ESLint, and Prettier checks
 npm run coverage  # Solidity coverage report
 ```

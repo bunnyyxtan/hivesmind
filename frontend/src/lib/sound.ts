@@ -64,7 +64,7 @@ export function playSeal() {
   osc.stop(now + 0.17);
 }
 
-export function playDecrypt() {
+export function playHandshake() {
   const ctx = getCtx();
   if (!ctx) return;
   const now = ctx.currentTime;
@@ -82,7 +82,7 @@ export function playDecrypt() {
   });
 }
 
-export function playRevealFanfare() {
+export function playReveal() {
   const ctx = getCtx();
   if (!ctx) return;
   const now = ctx.currentTime;

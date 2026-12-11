@@ -5,13 +5,14 @@ import {FHE, euint8, euint16, euint64, ebool, externalEuint8} from "@fhevm/solid
 import {ZamaEthereumConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 
 /// @title UnderTheTable
-/// @notice 3 seats, 5 rounds. Every round each seat starts with 10 chips and submits TWO encrypted numbers:
-///         toLeft (chips given to the seat on its left) and toRight (chips given to the seat on its right).
-///         Kept chips = 10 - toLeft - toRight (clamped homomorphically so toLeft + toRight <= 10).
-///         Kept chips score 1x. Received chips score 2x in Rounds 1-4, and 3x in Round 5.
+/// @notice 3 seats, 5 rounds. Every round each seat starts with 10 chips and secretly submits TWO encrypted
+///         numbers: toLeft and toRight (clamped homomorphically so toLeft + toRight <= 10).
+///         Kept chips and received chips score 1 point each. On top of that, a "handshake" pays both partners:
+///         min(what I sent you, what you sent me) x the round bonus (2, 2, 3, 3, 4).
+///         So giving only pays if the other side gives too, and nobody can see the other side.
 ///         Each seat can decrypt only its own running total and what it received from each neighbour last round.
 ///         Solo mode: seat 0 is you, seats 1 and 2 are on-chain bots with encrypted random personalities
-///         (Generous, Grudger, Snake) that react to your last-round moves in pure FHE.
+///         (Loyalist, Kingmaker, Mirror) that react to inflows and scores in pure FHE.
 ///         After round 5, 7 packed handles become publicly decryptable and are verified on-chain
 ///         via FHE.checkSignatures.
 contract UnderTheTable is ZamaEthereumConfig {
@@ -20,9 +21,9 @@ contract UnderTheTable is ZamaEthereumConfig {
     uint8 public constant CHIPS = 10;
     uint8 public constant DEFAULT_GIVE = 5; // used for a seat that missed the round deadline (5 left, 5 right, 0 kept)
 
-    uint8 public constant PERSONA_GENEROUS = 0;
-    uint8 public constant PERSONA_GRUDGER = 1;
-    uint8 public constant PERSONA_SNAKE = 2;
+    uint8 public constant PERSONA_LOYALIST = 0;
+    uint8 public constant PERSONA_KINGMAKER = 1;
+    uint8 public constant PERSONA_MIRROR = 2;
 
     // Reveal order (7 handles):
     //   [0..2] total[seat]         (euint16)
@@ -55,7 +56,7 @@ contract UnderTheTable is ZamaEthereumConfig {
         uint16[3] totals;
         uint8[15] toLeft; // round-major: toLeft[round * 3 + seat]
         uint8[15] toRight; // round-major: toRight[round * 3 + seat]
-        uint8[2] botPersonas; // [personaSeat1, personaSeat2] (0=Generous, 1=Grudger, 2=Snake)
+        uint8[2] botPersonas; // [personaSeat1, personaSeat2] (0=Loyalist, 1=Kingmaker, 2=Mirror)
         uint8 winnersMask; // bit i = seat i is a winner (ties share)
     }
 
@@ -231,78 +232,76 @@ contract UnderTheTable is ZamaEthereumConfig {
         _resolveRound(id);
     }
 
-    function _generousMove(
-        ebool leftHigher,
-        ebool rightHigher,
-        euint8 noise
-    ) internal returns (euint8 genL, euint8 genR) {
-        euint8 e3 = FHE.asEuint8(3);
-        euint8 e4 = FHE.asEuint8(4);
-        euint8 e5n = FHE.add(uint8(5), noise);
-        genL = FHE.select(leftHigher, e5n, FHE.select(rightHigher, e3, FHE.add(uint8(4), noise)));
-        genR = FHE.select(rightHigher, e5n, FHE.select(leftHigher, e3, e4));
+    /// @dev Points per matched chip, paid to both partners.
+    function _handshake(uint8 r) internal pure returns (uint16) {
+        if (r < 2) return 2;
+        return r < 4 ? 3 : 4;
     }
 
-    function _grudgerMove(
-        euint8 fromL,
-        euint8 fromR,
-        ebool leftHigher,
-        ebool rightHigher,
-        euint8 noise
-    ) internal returns (euint8 gruL, euint8 gruR) {
-        euint8 e0 = FHE.asEuint8(0);
-        euint8 e3 = FHE.asEuint8(3);
-        euint8 e4n = FHE.add(uint8(4), noise);
-        gruL = FHE.select(FHE.gt(fromL, uint8(0)), FHE.select(leftHigher, e4n, e3), e0);
-        gruR = FHE.select(FHE.gt(fromR, uint8(0)), FHE.select(rightHigher, e4n, e3), e0);
+    /// @dev Gives `big` to the left neighbour and `small` to the right one when `toLeft`, else the reverse.
+    function _split(ebool toLeft, euint8 big, uint8 small) internal returns (euint8 toL, euint8 toR) {
+        euint8 s = FHE.asEuint8(small);
+        toL = FHE.select(toLeft, big, s);
+        toR = FHE.select(toLeft, s, big);
     }
 
-    function _snakeMove(
-        uint8 r,
-        ebool leftHigher,
-        ebool rightHigher,
-        euint8 noise
-    ) internal returns (euint8 snkL, euint8 snkR) {
-        if (r == ROUNDS - 1) {
-            euint8 e0 = FHE.asEuint8(0);
-            return (e0, e0);
+    /// @dev Backs whoever gave it more last round. A tie stays with the other bot. Never cashes out.
+    function _loyalistMove(uint256 id, uint8 seat, uint8 r, euint8 noise) internal returns (euint8, euint8) {
+        bool partnerIsLeft = (seat + 1) % SEATS != 0; // the other bot, not the human in seat 0
+        ebool toLeft = FHE.asEbool(partnerIsLeft);
+        if (r > 0) {
+            euint8 fromL = _lastFromLeft[id][seat];
+            euint8 fromR = _lastFromRight[id][seat];
+            toLeft = partnerIsLeft ? FHE.ge(fromL, fromR) : FHE.gt(fromL, fromR);
         }
-        euint8 e4 = FHE.asEuint8(4);
-        euint8 e5n = FHE.add(uint8(5), noise);
-        snkL = FHE.select(leftHigher, e5n, e4);
-        snkR = FHE.select(rightHigher, e5n, e4);
+        return _split(toLeft, FHE.add(noise, 7), 1);
     }
 
+    /// @dev Backs whoever is behind. Keeps everything in the last round.
+    function _kingmakerMove(uint256 id, uint8 seat, uint8 r, euint8 noise) internal returns (euint8, euint8) {
+        if (r == ROUNDS - 1) {
+            euint8 zero = FHE.asEuint8(0);
+            return (zero, zero);
+        }
+        bool partnerIsLeft = (seat + 1) % SEATS != 0;
+        ebool toLeft = FHE.asEbool(partnerIsLeft);
+        if (r > 0) {
+            euint16 scoreL = _total[id][(seat + 1) % SEATS];
+            euint16 scoreR = _total[id][(seat + 2) % SEATS];
+            toLeft = partnerIsLeft ? FHE.le(scoreL, scoreR) : FHE.lt(scoreL, scoreR);
+        }
+        return _split(toLeft, FHE.add(noise, 4), 3);
+    }
+
+    /// @dev Opens by courting the human, then returns what it was given plus two. Keeps all in the last round.
+    function _mirrorMove(uint256 id, uint8 seat, uint8 r, euint8 noise) internal returns (euint8, euint8) {
+        if (r == 0) {
+            return _split(FHE.asEbool((seat + 1) % SEATS == 0), FHE.add(noise, 4), 2);
+        }
+        if (r == ROUNDS - 1) {
+            euint8 zero = FHE.asEuint8(0);
+            return (zero, zero);
+        }
+        euint8 toL = FHE.add(FHE.min(FHE.add(_lastFromLeft[id][seat], 2), 4), noise);
+        euint8 toR = FHE.min(FHE.add(_lastFromRight[id][seat], 2), 4);
+        return (toL, toR);
+    }
+
+    /// @dev Evaluates all three personalities and selects under encryption, so gas reveals nothing.
+    ///      Every branch gives at most 10 chips in total, so `kept` cannot underflow.
     function _botMove(uint256 id, uint8 seat, uint8 r) internal {
         euint8 persona = _botPersona[id][seat - 1];
         euint8 noise = FHE.randEuint8(2); // 0 or 1
 
-        ebool isGen = FHE.eq(persona, PERSONA_GENEROUS);
-        ebool isGru = FHE.eq(persona, PERSONA_GRUDGER);
+        (euint8 loyL, euint8 loyR) = _loyalistMove(id, seat, r, noise);
+        (euint8 kinL, euint8 kinR) = _kingmakerMove(id, seat, r, noise);
+        (euint8 mirL, euint8 mirR) = _mirrorMove(id, seat, r, noise);
 
-        euint8 botL;
-        euint8 botR;
+        ebool isLoyalist = FHE.eq(persona, PERSONA_LOYALIST);
+        ebool isKingmaker = FHE.eq(persona, PERSONA_KINGMAKER);
 
-        if (r == 0) {
-            botL = FHE.select(
-                isGen,
-                FHE.add(uint8(4), noise),
-                FHE.select(isGru, FHE.add(uint8(3), noise), FHE.asEuint8(5))
-            );
-            botR = FHE.select(isGen, FHE.asEuint8(4), FHE.select(isGru, FHE.asEuint8(3), FHE.asEuint8(4)));
-        } else {
-            euint8 fromL = _lastFromLeft[id][seat];
-            euint8 fromR = _lastFromRight[id][seat];
-            ebool leftHigher = FHE.gt(fromL, fromR);
-            ebool rightHigher = FHE.gt(fromR, fromL);
-
-            (euint8 genL, euint8 genR) = _generousMove(leftHigher, rightHigher, noise);
-            (euint8 gruL, euint8 gruR) = _grudgerMove(fromL, fromR, leftHigher, rightHigher, noise);
-            (euint8 snkL, euint8 snkR) = _snakeMove(r, leftHigher, rightHigher, noise);
-
-            botL = FHE.select(isGen, genL, FHE.select(isGru, gruL, snkL));
-            botR = FHE.select(isGen, genR, FHE.select(isGru, gruR, snkR));
-        }
+        euint8 botL = FHE.select(isLoyalist, loyL, FHE.select(isKingmaker, kinL, mirL));
+        euint8 botR = FHE.select(isLoyalist, loyR, FHE.select(isKingmaker, kinR, mirR));
 
         _pendingLeft[id][seat] = botL;
         _pendingRight[id][seat] = botR;
@@ -313,7 +312,13 @@ contract UnderTheTable is ZamaEthereumConfig {
     function _resolveRound(uint256 id) internal {
         Game storage g = _games[id];
         uint8 r = g.round;
-        uint16 mult = (r == ROUNDS - 1) ? 3 : 2;
+
+        // bonus[j] belongs to the pair (j, j+1): what both give each other, times the round multiplier
+        euint16[3] memory bonus;
+        for (uint8 j = 0; j < SEATS; j++) {
+            euint8 matched = FHE.min(_pendingLeft[id][j], _pendingRight[id][(j + 1) % SEATS]);
+            bonus[j] = FHE.mul(FHE.asEuint16(matched), _handshake(r));
+        }
 
         for (uint8 j = 0; j < SEATS; j++) {
             uint8 leftSeat = (j + 1) % SEATS;
@@ -327,8 +332,8 @@ contract UnderTheTable is ZamaEthereumConfig {
             euint8 givenByJ = FHE.add(_pendingLeft[id][j], _pendingRight[id][j]);
             euint8 kept = FHE.sub(uint8(CHIPS), givenByJ);
 
-            euint16 recvSum = FHE.add(FHE.asEuint16(fromL), FHE.asEuint16(fromR));
-            euint16 gain = FHE.add(FHE.asEuint16(kept), FHE.mul(recvSum, mult));
+            euint16 chips = FHE.asEuint16(FHE.add(kept, FHE.add(fromL, fromR)));
+            euint16 gain = FHE.add(chips, FHE.add(bonus[j], bonus[rightSeat]));
 
             _total[id][j] = FHE.add(_total[id][j], gain);
             _lastFromLeft[id][j] = fromL;

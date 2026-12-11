@@ -4,6 +4,7 @@ import { FhevmType } from "@fhevm/hardhat-plugin";
 import { time } from "@nomicfoundation/hardhat-network-helpers";
 import type { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import type { UnderTheTableHarness } from "../types";
+import { botMove, resolveRound, type Move, type PersonaId, type Triple } from "../shared/engine";
 
 describe("UnderTheTable", function () {
   let alice: HardhatEthersSigner;
@@ -136,15 +137,15 @@ describe("UnderTheTable", function () {
     await submitEncryptedMove(game, addr, 1, carol, 0, 0);
 
     // Alice receives 0, kept 0 -> 0
-    // Bob (seat 1, right of Alice? Wait: seat 0 left=1, right=2) receives 8 from Alice (2x=16) + kept 10 = 26
-    // Carol (seat 2, right of Alice) receives 2 from Alice (2x=4) + kept 10 = 14
+    // Bob (seat 1, Alice's left) keeps 10 and receives 8 = 18
+    // Carol (seat 2, Alice's right) keeps 10 and receives 2 = 12. Nobody gave back, so no handshakes.
     const aNums = await decryptMyNumbers(game, addr, 1, alice);
     const bNums = await decryptMyNumbers(game, addr, 1, bob);
     const cNums = await decryptMyNumbers(game, addr, 1, carol);
     expect(aNums.total).to.equal(0);
-    expect(bNums.total).to.equal(26);
+    expect(bNums.total).to.equal(18);
     expect(bNums.fromRight).to.equal(8); // Alice is seat 0 = right neighbour of seat 1
-    expect(cNums.total).to.equal(14);
+    expect(cNums.total).to.equal(12);
     expect(cNums.fromLeft).to.equal(2); // Alice is seat 0 = left neighbour of seat 2
   });
 
@@ -164,60 +165,48 @@ describe("UnderTheTable", function () {
     expect(cNums.fromLeft).to.equal(0);
   });
 
-  it("8. Scoring: Kept scores 1x and Received scores 2x in Rounds 1-4", async function () {
+  it("8. Scoring: kept + received + handshake bonus on matched chips", async function () {
     const { game, addr } = await deployHarness();
     await game.connect(alice).createGame(60);
     await game.connect(bob).joinGame(1);
     await game.connect(carol).joinGame(1);
 
-    // Alice: (2, 3) -> kept 5 (1x=5)
-    // Bob: (4, 1) -> kept 5, gives 1 to Alice (right of Bob? Bob left=2, right=0)
-    // Carol: (6, 2) -> kept 2, gives 6 to Alice (Carol left=0, right=1)
     await submitEncryptedMove(game, addr, 1, alice, 2, 3);
     await submitEncryptedMove(game, addr, 1, bob, 4, 1);
     await submitEncryptedMove(game, addr, 1, carol, 6, 2);
 
+    // Alice keeps 5, receives 1 (Bob) + 6 (Carol). Matched: min(2,1)=1 with Bob, min(3,6)=3 with Carol.
+    // 5 + 7 + 2 * (1 + 3) = 20
     const aNums = await decryptMyNumbers(game, addr, 1, alice);
-    // Alice kept 5, received 1 from Bob (left) + 6 from Carol (right) = 7 * 2 = 14 -> total 19
     expect(aNums.fromLeft).to.equal(1);
     expect(aNums.fromRight).to.equal(6);
-    expect(aNums.total).to.equal(19);
+    expect(aNums.total).to.equal(20);
   });
 
-  it("9. Round 5 3x Twist: Received chips score 3x in Round 5", async function () {
+  it("9. Handshake bonus rises over the game: 2, 2, 3, 3, 4", async function () {
     const { game, addr } = await deployHarness();
     await game.connect(alice).createGame(60);
     await game.connect(bob).joinGame(1);
     await game.connect(carol).joinGame(1);
 
-    // Rounds 1-4: everyone keeps all 10 (0, 0) -> 10 per round = 40 each
-    for (let r = 0; r < 4; r++) {
-      await submitEncryptedMove(game, addr, 1, alice, 0, 0);
-      await submitEncryptedMove(game, addr, 1, bob, 0, 0);
-      await submitEncryptedMove(game, addr, 1, carol, 0, 0);
+    for (let r = 0; r < 5; r++) {
+      await submitEncryptedMove(game, addr, 1, alice, 5, 5);
+      await submitEncryptedMove(game, addr, 1, bob, 5, 5);
+      await submitEncryptedMove(game, addr, 1, carol, 5, 5);
     }
 
-    // Round 5: Bob gives (0, 10) -> 10 to Alice, Carol gives (10, 0) -> 10 to Alice, Alice keeps 10 (0, 0)
-    await submitEncryptedMove(game, addr, 1, alice, 0, 0);
-    await submitEncryptedMove(game, addr, 1, bob, 0, 10);
-    await submitEncryptedMove(game, addr, 1, carol, 10, 0);
-
+    // Each seat: 10 received per round (50) + 10 matched chips * (2+2+3+3+4) = 190
     const res = await finalizeGame(game, 1);
-    // Alice: 40 + 10 (kept R5) + 20 * 3 = 110
-    expect(Number(res.totals[0])).to.equal(110);
-    expect(Number(res.totals[1])).to.equal(40);
-    expect(Number(res.totals[2])).to.equal(40);
-    expect(Number(res.winnersMask)).to.equal(1);
+    expect(res.totals.map(Number)).to.deep.equal([190, 190, 190]);
+    expect(Number(res.winnersMask)).to.equal(0x07);
   });
 
-  it("10. uint16 totals: scores exceeding 255 do not overflow", async function () {
+  it("10. A sole winner gets the only winnersMask bit", async function () {
     const { game, addr } = await deployHarness();
     await game.connect(alice).createGame(60);
     await game.connect(bob).joinGame(1);
     await game.connect(carol).joinGame(1);
 
-    // Every round: Alice keeps all 10 (0,0), Bob gives 10 to Alice (0,10), Carol gives 10 to Alice (10,0)
-    // Alice score: R1-4 = 4*(10 + 40) = 200; R5 = 10 + 60 = 70 => 270 (> 255!)
     for (let r = 0; r < 5; r++) {
       await submitEncryptedMove(game, addr, 1, alice, 0, 0);
       await submitEncryptedMove(game, addr, 1, bob, 0, 10);
@@ -225,7 +214,8 @@ describe("UnderTheTable", function () {
     }
 
     const res = await finalizeGame(game, 1);
-    expect(Number(res.totals[0])).to.equal(270);
+    expect(res.totals.map(Number)).to.deep.equal([150, 0, 0]);
+    expect(Number(res.winnersMask)).to.equal(1);
   });
 
   it("11. ACL privacy: players cannot decrypt another seat's private handles", async function () {
@@ -261,80 +251,72 @@ describe("UnderTheTable", function () {
     await time.increase(61);
     await expect(game.connect(alice).forceResolve(1)).to.emit(game, "RoundResolved");
 
-    // Bob and Carol defaulted to (5, 5) -> Alice received 5 + 5 = 10 * 2 = 20 + 10 kept = 30
+    // Bob and Carol defaulted to (5, 5) -> Alice keeps 10 and receives 5 + 5 = 20
     const aNums = await decryptMyNumbers(game, addr, 1, alice);
-    expect(aNums.total).to.equal(30);
+    expect(aNums.total).to.equal(20);
     expect(aNums.fromLeft).to.equal(5);
     expect(aNums.fromRight).to.equal(5);
   });
 
-  it("13. Solo Bot Personality - Generous (0): gives generously and favours higher giver", async function () {
-    const { game, addr } = await deployHarness();
-    await game.connect(alice).createSoloGame(120);
-    await game.setBotPersonasForTest(1, 0, 0); // Both bots Generous
+  // Parity: the contract's bots and scoring must equal shared/engine.ts, which drives practice mode.
+  const PLANS: Move[][] = [
+    // courts the left bot, then switches, then cashes out
+    [
+      { left: 8, right: 0 },
+      { left: 8, right: 1 },
+      { left: 0, right: 8 },
+      { left: 2, right: 8 },
+      { left: 0, right: 0 },
+    ],
+    // gives little, then everything
+    [
+      { left: 0, right: 1 },
+      { left: 1, right: 0 },
+      { left: 5, right: 5 },
+      { left: 10, right: 0 },
+      { left: 4, right: 4 },
+    ],
+  ];
 
-    // R1: Alice gives (8, 0) -> Bot 1 gets 8, Bot 2 gets 0
-    await submitEncryptedMove(game, addr, 1, alice, 8, 0);
-    // R2-R5: Alice keeps giving (8, 0)
-    for (let r = 1; r < 5; r++) {
-      await submitEncryptedMove(game, addr, 1, alice, 8, 0);
-    }
+  for (const [p1, p2] of [0, 1, 2].flatMap((a) => [0, 1, 2].map((b) => [a, b] as [PersonaId, PersonaId]))) {
+    it(`13. Parity with engine.ts: personas ${p1} and ${p2}`, async function () {
+      const { game, addr } = await deployHarness();
+      await game.connect(alice).createSoloGame(300);
+      await game.setBotPersonasForTest(1, p1, p2);
+      const plan = PLANS[(p1 + p2) % PLANS.length];
+      for (const move of plan) await submitEncryptedMove(game, addr, 1, alice, move.left, move.right);
 
-    const res = await finalizeGame(game, 1);
-    expect(Number(res.botPersonas[0])).to.equal(0);
-    expect(Number(res.botPersonas[1])).to.equal(0);
-    // In R2 (index 1*3+1 = 4), Bot 1 received 8 from Alice (right) vs 0/3/4 from Bot 2 (left)
-    // Generous Bot 1 should give >= 5 to Alice (its right) in R2
-    const bot1ToAliceR2 = Number(res.toRight[1 * 3 + 1]);
-    expect(bot1ToAliceR2).to.be.greaterThanOrEqual(5);
-  });
+      const res = await finalizeGame(game, 1);
+      expect(res.botPersonas.map(Number)).to.deep.equal([p1, p2]);
 
-  it("14. Solo Bot Personality - Grudger (1): punishes 0-chip neighbour with 0, rewards >0", async function () {
-    const { game, addr } = await deployHarness();
-    await game.connect(alice).createSoloGame(120);
-    await game.setBotPersonasForTest(1, 1, 1); // Both bots Grudger
+      const totals: Triple<number> = [0, 0, 0];
+      let from: Triple<Move> = [
+        { left: 0, right: 0 },
+        { left: 0, right: 0 },
+        { left: 0, right: 0 },
+      ];
+      for (let r = 0; r < 5; r++) {
+        const at = (s: number): Move => ({
+          left: Number(res.toLeft[r * 3 + s]),
+          right: Number(res.toRight[r * 3 + s]),
+        });
+        const moves: Triple<Move> = [at(0), at(1), at(2)];
+        for (const [seat, persona] of [
+          [1, p1],
+          [2, p2],
+        ] as const) {
+          const allowed = [0, 1].map((noise) => botMove(persona, seat, r, from[seat], totals, noise));
+          expect(allowed, `round ${r + 1} seat ${seat}`).to.deep.include(moves[seat]);
+        }
+        const out = resolveRound(moves, r);
+        out.gains.forEach((gain, s) => (totals[s] += gain));
+        from = out.inflows;
+      }
+      expect(res.totals.map(Number)).to.deep.equal(totals);
+    });
+  }
 
-    // R1: Alice gives 8 to Bot 1 (left), 0 to Bot 2 (right)
-    for (let r = 0; r < 5; r++) {
-      await submitEncryptedMove(game, addr, 1, alice, 8, 0);
-    }
-
-    const res = await finalizeGame(game, 1);
-    expect(Number(res.botPersonas[0])).to.equal(1);
-    expect(Number(res.botPersonas[1])).to.equal(1);
-
-    // In R2..R5, Bot 2 (seat 2) received 0 from Alice (its left) every round -> Grudger Bot 2 must give 0 to Alice!
-    for (let r = 1; r < 5; r++) {
-      expect(Number(res.toLeft[r * 3 + 2])).to.equal(0);
-      // Meanwhile Bot 1 (seat 1) received 8 from Alice (its right) -> Grudger Bot 1 gives >= 3 to Alice!
-      expect(Number(res.toRight[r * 3 + 1])).to.be.greaterThanOrEqual(3);
-    }
-  });
-
-  it("15. Solo Bot Personality - Snake (2): generous in R1-R4, betrays with (0, 0) in R5", async function () {
-    const { game, addr } = await deployHarness();
-    await game.connect(alice).createSoloGame(120);
-    await game.setBotPersonasForTest(1, 2, 2); // Both bots Snake
-
-    for (let r = 0; r < 5; r++) {
-      await submitEncryptedMove(game, addr, 1, alice, 5, 5);
-    }
-
-    const res = await finalizeGame(game, 1);
-    expect(Number(res.botPersonas[0])).to.equal(2);
-    expect(Number(res.botPersonas[1])).to.equal(2);
-
-    // R1..R4: Snakes give >= 4 to each neighbour
-    expect(Number(res.toLeft[0 * 3 + 1])).to.equal(5);
-    expect(Number(res.toRight[0 * 3 + 1])).to.equal(4);
-    // R5 (round 4): Snakes betray and give (0, 0)!
-    expect(Number(res.toLeft[4 * 3 + 1])).to.equal(0);
-    expect(Number(res.toRight[4 * 3 + 1])).to.equal(0);
-    expect(Number(res.toLeft[4 * 3 + 2])).to.equal(0);
-    expect(Number(res.toRight[4 * 3 + 2])).to.equal(0);
-  });
-
-  it("16. Solo full game with random FHE bot personalities completes 5 rounds and 7-handle finalize", async function () {
+  it("14. Solo full game with random FHE bot personalities completes 5 rounds and 7-handle finalize", async function () {
     const { game, addr } = await deployHarness();
     await game.connect(alice).createSoloGame(300);
 
@@ -357,7 +339,7 @@ describe("UnderTheTable", function () {
     expect(Number(res.winnersMask)).to.be.greaterThan(0);
   });
 
-  it("17. Tie handling: identical scores share winnersMask bits", async function () {
+  it("15. Tie handling: identical scores share winnersMask bits", async function () {
     const { game, addr } = await deployHarness();
     await game.connect(alice).createGame(60);
     await game.connect(bob).joinGame(1);
@@ -376,7 +358,7 @@ describe("UnderTheTable", function () {
     expect(Number(res.winnersMask)).to.equal(0x07);
   });
 
-  it("18. finalize reverts in wrong phase (Playing or Done)", async function () {
+  it("16. finalize reverts in wrong phase (Playing or Done)", async function () {
     const { game, addr } = await deployHarness();
     await game.connect(alice).createSoloGame(60);
     await expect(game.finalize(1, "0x", "0x")).to.be.revertedWithCustomError(game, "WrongPhase");

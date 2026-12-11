@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "under-the-table-frontend",
+  "name": "under-the-table",
   "compatibility_date": "2026-12-03",
   "observability": {
     "enabled": true

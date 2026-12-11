@@ -13,7 +13,7 @@
 3. **KMS Proof Verification:** `finalize()` reconstructs the deterministic 7-handle list from `revealHandles(id)` and
    verifies the threshold KMS signature via `FHE.checkSignatures(list, abiEncodedClear, decryptionProof)` before writing
    `Result` or transitioning to `Phase.Done`.
-4. **Overflow Safety:** Cumulative scores use `euint16` / `uint16` (max possible theoretical score per game is `270`,
+4. **Overflow Safety:** Cumulative scores use `euint16` / `uint16` (max possible theoretical score per game is `240`,
    well within `65,535`).
 5. **Liveness / Anti-Stall Protection:** Multiplayer rounds expose `forceResolve(id)` after
    `block.timestamp >= g.deadline`, substituting deterministic `(5, 5)` allocations for absent seats so no single player

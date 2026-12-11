@@ -50,9 +50,13 @@ euint8 kept   = FHE.sub(uint8(10), FHE.add(validL, validR));
 
 Round score update for seat `j`:
 
-$$\text{gain}_j = \text{kept}_j + (\text{fromLeft}_j + \text{fromRight}_j) \times \text{mult}(r)$$
+$$\text{gain}_j = \text{kept}_j + \text{fromLeft}_j + \text{fromRight}_j + h(r) \times (m_{j,\text{left}} + m_{j,\text{right}})$$
 
-where $\text{mult}(r) = 2$ for $r \in \{0,1,2,3\}$ and $\text{mult}(4) = 3$.
+where $m$ is the matched amount of a pair, $\min(\text{what each side sent the other})$, and $h = (2, 2, 3, 3, 4)$ by
+round.
+
+The same rules live in `shared/engine.ts`, which drives practice mode. The parity tests check it against the contract
+for all nine bot pairings.
 
 ---
 

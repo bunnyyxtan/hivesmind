@@ -28,3 +28,6 @@ coverage.json
 package-lock.json
 pnpm-lock.yaml
 yarn.lock
+
+# vendored from react-bits
+frontend/src/components/reactbits

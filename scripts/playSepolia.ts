@@ -80,13 +80,13 @@ async function main() {
   const gameId = Number(createdEvt?.args?.id ?? (await game.nextGameId()) - 1n);
   console.log(`createSoloGame(#${gameId}) TX: ${createTx.hash} | gasUsed: ${createRc?.gasUsed}`);
 
-  // 2. Play 5 rounds (vary moves to trigger bot reciprocity)
+  // 2. Play 5 rounds (vary moves so the bots change partners)
   const moves: [number, number][] = [
     [5, 3],
     [7, 1],
     [6, 2],
     [4, 4],
-    [0, 0], // Keep all 10 in Round 5!
+    [0, 0], // keep all ten in the last round
   ];
 
   for (let r = 0; r < 5; r++) {
@@ -127,7 +127,7 @@ async function main() {
 
   const result = await game.getResult(gameId);
   console.log("\nFinal Totals:", result.totals.map(Number));
-  console.log("Bot Personalities (0=Generous,1=Grudger,2=Snake):", result.botPersonas.map(Number));
+  console.log("Bot Personalities (0=Loyalist,1=Kingmaker,2=Mirror):", result.botPersonas.map(Number));
   console.log("Winners Mask:", Number(result.winnersMask));
 
   // 4. Withdraw leftover ETH from sessionWallet -> EIP-7702 delegated account using dynamic estimateGas * 1.2
