@@ -2,10 +2,15 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "under-the-table",
   "compatibility_date": "2026-12-03",
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "hivesmind.xyz", "custom_domain": true },
+    { "pattern": "play.hivesmind.xyz", "custom_domain": true },
+  ],
   "observability": {
-    "enabled": true
+    "enabled": true,
   },
   "assets": {
-    "not_found_handling": "single-page-application"
-  }
+    "not_found_handling": "single-page-application",
+  },
 }

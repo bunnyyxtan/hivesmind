@@ -14,14 +14,27 @@ const REPO = "https://github.com/bunnyyxtan/under-the-table";
 type Screen = "home" | "practice" | "chain";
 type Overlay = "setup" | "learn" | "wallet" | null;
 
-const invitedTable = Number(new URLSearchParams(window.location.search).get("table")) || null;
+const query = new URLSearchParams(window.location.search);
+const invitedTable = Number(query.get("table")) || null;
+
+// hivesmind.xyz is the front door and play.hivesmind.xyz is the table. Any other address does both.
+const LANDING_URL = "https://hivesmind.xyz/";
+const PLAY_URL = "https://play.hivesmind.xyz/";
+const isLanding = window.location.hostname === "hivesmind.xyz";
+const isPlay = window.location.hostname.startsWith("play.");
+/** What the front door asked for: "practice", "guided" or "chain". */
+const entry = query.get("go");
+const sendToPlay = (go: string) => window.location.assign(`${PLAY_URL}?go=${go}`);
 
 export function App() {
-  const [screen, setScreen] = useState<Screen>(invitedTable ? "chain" : "home");
-  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [screen, setScreen] = useState<Screen>(() => {
+    if (invitedTable) return "chain";
+    return isPlay && entry !== "chain" ? "practice" : "home";
+  });
+  const [overlay, setOverlay] = useState<Overlay>(entry === "chain" ? "setup" : null);
   const [notice, setNotice] = useState<{ message: string; hash?: string } | null>(null);
   const [muted, setMutedState] = useState(isMuted);
-  const [guided, setGuided] = useState(false);
+  const [guided, setGuided] = useState(entry === "guided");
   const noticeTimer = useRef<number>(undefined);
 
   const onNotice = useCallback((message: string, hash?: string) => {
@@ -37,7 +50,9 @@ export function App() {
 
   // Invite links open the table they name.
   useEffect(() => {
-    if (invitedTable) openTable(invitedTable);
+    if (!invitedTable) return;
+    if (isLanding) window.location.replace(`${PLAY_URL}${window.location.search}`);
+    else openTable(invitedTable);
   }, [openTable]);
 
   // A table opened from setup brings the player to it.
@@ -52,12 +67,22 @@ export function App() {
   const close = (which: Overlay) => () => setOverlay((current) => (current === which ? null : current));
 
   const goHome = () => {
+    if (isPlay) {
+      window.location.assign(LANDING_URL);
+      return;
+    }
     chain.closeTable();
     window.history.replaceState(null, "", window.location.pathname);
     setScreen("home");
   };
 
+  const openSetup = () => (isLanding ? sendToPlay("chain") : setOverlay("setup"));
+
   const startPractice = (withTips = false) => {
+    if (isLanding) {
+      sendToPlay(withTips ? "guided" : "practice");
+      return;
+    }
     setGuided(withTips);
     practice.playAgain();
     setOverlay(null);
@@ -82,7 +107,7 @@ export function App() {
           <button type="button" className="btn btn-quiet" onClick={() => setOverlay("learn")}>
             How to play
           </button>
-          <button type="button" className="btn" onClick={() => setOverlay("setup")}>
+          <button type="button" className="btn" onClick={openSetup}>
             {chain.address ? `${chain.address.slice(0, 6)}…${chain.address.slice(-4)}` : "Play on Sepolia"}
           </button>
         </nav>
@@ -90,7 +115,7 @@ export function App() {
 
       <main>
         {screen === "home" && (
-          <Home onLearn={() => setOverlay("learn")} onPractice={() => startPractice()} onChain={() => setOverlay("setup")} />
+          <Home onLearn={() => setOverlay("learn")} onPractice={() => startPractice()} onChain={openSetup} />
         )}
         {screen === "practice" && (
           <Table table={practice} onLeave={goHome} coach={guided} onDismissCoach={() => setGuided(false)} />
