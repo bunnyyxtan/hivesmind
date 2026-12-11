@@ -17,6 +17,7 @@ import {
 import { playReveal, playSeal } from "../lib/sound";
 import { GAME_ADDRESS, sepoliaPublicClient } from "../lib/wagmi";
 import {
+  SEAT_GAS,
   createdGameId,
   errorText,
   loadNotebook,
@@ -183,7 +184,12 @@ export function useChain({ onNotice, onNoWallet }: ChainOptions) {
       const main = await mainWallet();
       if (!main) return;
       step("send", `Taking a seat at table ${id}`);
-      await send(main, { functionName: "joinGame", args: [BigInt(id)] }, sent("Waiting for Sepolia"));
+      await send(
+        main,
+        { functionName: "joinGame", args: [BigInt(id)] },
+        sent("Waiting for Sepolia"),
+        SEAT_GAS.join,
+      );
       if (id !== gameId) openTable(id);
       setGame(await readGame(id));
     });
@@ -221,6 +227,7 @@ export function useChain({ onNotice, onNoWallet }: ChainOptions) {
         myClient,
         { functionName: "submitMove", args: [BigInt(gameId), enc.encLeft, enc.encRight, enc.inputProof] },
         sent("The contract is computing on ciphertext"),
+        game.solo ? undefined : SEAT_GAS.move,
       );
       // Only a move that landed is written down. Decryption waits for this action to finish, so it will be there.
       const book = loadNotebook(gameId, myAddress);

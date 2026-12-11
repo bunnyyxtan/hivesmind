@@ -71,13 +71,19 @@ type Write = {
   [N in WriteName]: { functionName: N; args: ContractFunctionArgs<typeof UNDER_THE_TABLE_ABI, "nonpayable", N> };
 }[WriteName];
 
+// At a table of three, the last player's join or move does far more work than the others'. A wallet that
+// estimates gas before the others land under-prices it and the transaction runs out, so the limit is fixed.
+// Measured on Sepolia: third join 2.3M (first two 0.14M), last move of a round 3.8M (others 0.8M).
+export const SEAT_GAS = { join: 3_500_000n, move: 8_000_000n } as const;
+
 /** Sends a contract call and waits for it to succeed. */
-export async function send(client: WalletClient, call: Write, onSent: (hash: `0x${string}`) => void) {
+export async function send(client: WalletClient, call: Write, onSent: (hash: `0x${string}`) => void, gas?: bigint) {
   const hash = await client.writeContract({
     ...contract,
     ...call,
     account: client.account!,
     chain: sepolia,
+    gas,
   } as Parameters<WalletClient["writeContract"]>[0]);
   onSent(hash);
   const receipt = await sepoliaPublicClient.waitForTransactionReceipt({ hash });
