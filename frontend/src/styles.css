@@ -949,6 +949,84 @@ a {
   gap: 8px;
 }
 
+/* ------------------------------------------------------------ learning the game */
+
+.tutorial {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tutorial h3 {
+  font-size: 24px;
+}
+
+.tutorial .diagram {
+  max-width: 320px;
+  margin-top: 16px;
+}
+
+.tutorial-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: var(--rule);
+}
+
+.tutorial-actions .btn:first-child {
+  margin-right: auto;
+}
+
+.example,
+.example-hidden {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.example p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.example .example-result {
+  color: var(--red);
+  font-weight: 600;
+  border-top: 1px solid var(--line);
+}
+
+.example-hidden {
+  display: flex;
+  justify-content: space-between;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 32px;
+}
+
+.coach {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 8px 8px 16px;
+  border: 1.5px solid var(--red);
+  border-radius: var(--radius);
+  background: var(--red-wash);
+  font-size: 14px;
+}
+
+.coach p {
+  flex: 1;
+}
+
 /* ------------------------------------------------------------ dialogs and notices */
 
 .dialog {
@@ -1122,6 +1200,18 @@ a {
 
   .topbar .btn-quiet {
     padding: 0 5px;
+  }
+
+  .coach {
+    gap: 4px;
+    margin-bottom: 8px;
+    padding: 4px 0 4px 8px;
+    font-size: 13px;
+    line-height: 1.35;
+  }
+
+  .coach .btn {
+    min-height: 32px;
   }
 
   .rounds li {

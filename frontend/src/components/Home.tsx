@@ -3,7 +3,13 @@ import { TableDiagram } from "./TableDiagram";
 
 const SAMPLE = { left: 6, right: 2 };
 
-export function Home({ onPractice, onChain }: { onPractice(): void; onChain(): void }) {
+interface HomeProps {
+  onLearn(): void;
+  onPractice(): void;
+  onChain(): void;
+}
+
+export function Home({ onLearn, onPractice, onChain }: HomeProps) {
   return (
     <div className="home">
       <section className="hero">
@@ -14,8 +20,11 @@ export function Home({ onPractice, onChain }: { onPractice(): void; onChain(): v
             and nobody can see the other hand.
           </p>
           <div className="hero-actions">
-            <button type="button" className="btn btn-primary" onClick={onPractice}>
-              Play a practice game
+            <button type="button" className="btn btn-primary" onClick={onLearn}>
+              Learn to play
+            </button>
+            <button type="button" className="btn" onClick={onPractice}>
+              Practice game
             </button>
             <button type="button" className="btn" onClick={onChain}>
               Play encrypted on Sepolia

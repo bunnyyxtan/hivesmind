@@ -11,6 +11,21 @@ export function Setup({ chain }: { chain: Chain }) {
 
   return (
     <div className="setup">
+      <details>
+        <summary>First time on a test network?</summary>
+        <ol className="rules">
+          <li>Install the MetaMask browser extension and create a wallet.</li>
+          <li>
+            Get free Sepolia test ETH from a{" "}
+            <a href="https://cloud.google.com/application/web3/faucet/ethereum/sepolia" target="_blank" rel="noopener noreferrer">
+              faucet
+            </a>
+            . It has no real value.
+          </li>
+          <li>Press “Deal a solo game” below. Approve the one top-up and play.</li>
+        </ol>
+      </details>
+
       <section>
         <h3>Wallet</h3>
         {chain.address ? (

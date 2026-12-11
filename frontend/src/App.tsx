@@ -3,6 +3,7 @@ import { Dialog } from "./components/Dialog";
 import { Home } from "./components/Home";
 import { Setup } from "./components/Setup";
 import { Table } from "./components/Table";
+import { Tutorial } from "./components/Tutorial";
 import { useChain } from "./game/useChain";
 import { usePractice } from "./game/usePractice";
 import { isMuted, setMuted } from "./lib/sound";
@@ -11,7 +12,7 @@ import { GAME_ADDRESS } from "./lib/wagmi";
 const REPO = "https://github.com/bunnyyxtan/under-the-table";
 
 type Screen = "home" | "practice" | "chain";
-type Overlay = "setup" | "rules" | "wallet" | null;
+type Overlay = "setup" | "learn" | "wallet" | null;
 
 const invitedTable = Number(new URLSearchParams(window.location.search).get("table")) || null;
 
@@ -20,6 +21,7 @@ export function App() {
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [notice, setNotice] = useState<{ message: string; hash?: string } | null>(null);
   const [muted, setMutedState] = useState(isMuted);
+  const [guided, setGuided] = useState(false);
   const noticeTimer = useRef<number>(undefined);
 
   const onNotice = useCallback((message: string, hash?: string) => {
@@ -55,7 +57,8 @@ export function App() {
     setScreen("home");
   };
 
-  const startPractice = () => {
+  const startPractice = (withTips = false) => {
+    setGuided(withTips);
     practice.playAgain();
     setOverlay(null);
     setScreen("practice");
@@ -76,8 +79,8 @@ export function App() {
           <button type="button" className="btn btn-quiet" aria-pressed={!muted} onClick={toggleSound}>
             {muted ? "Sound off" : "Sound on"}
           </button>
-          <button type="button" className="btn btn-quiet" onClick={() => setOverlay("rules")}>
-            Rules
+          <button type="button" className="btn btn-quiet" onClick={() => setOverlay("learn")}>
+            How to play
           </button>
           <button type="button" className="btn" onClick={() => setOverlay("setup")}>
             {chain.address ? `${chain.address.slice(0, 6)}…${chain.address.slice(-4)}` : "Play on Sepolia"}
@@ -86,8 +89,12 @@ export function App() {
       </header>
 
       <main>
-        {screen === "home" && <Home onPractice={startPractice} onChain={() => setOverlay("setup")} />}
-        {screen === "practice" && <Table table={practice} onLeave={goHome} />}
+        {screen === "home" && (
+          <Home onLearn={() => setOverlay("learn")} onPractice={() => startPractice()} onChain={() => setOverlay("setup")} />
+        )}
+        {screen === "practice" && (
+          <Table table={practice} onLeave={goHome} coach={guided} onDismissCoach={() => setGuided(false)} />
+        )}
         {screen === "chain" && gameId !== null && <Table key={gameId} table={chain.table} onLeave={goHome} />}
       </main>
 
@@ -116,18 +123,8 @@ export function App() {
         <Setup chain={chain} />
       </Dialog>
 
-      <Dialog open={overlay === "rules"} title="House rules" onClose={close("rules")}>
-        <ul className="rules">
-          <li>Every round each seat has ten chips: send some left, some right, keep the rest.</li>
-          <li>A chip you keep is 1 point. A chip you receive is 1 point.</li>
-          <li>
-            Handshake: take the smaller of what you sent a neighbour and what they sent you. Both of you score it again,
-            times 2, 2, 3, 3 and 4 over the five rounds.
-          </li>
-          <li>On chain your move is encrypted. You can read only your own score and what reached you.</li>
-          <li>After round five every hand and score is revealed and verified. Highest score takes the table.</li>
-          <li>A player who misses the clock gives 5 left and 5 right.</li>
-        </ul>
+      <Dialog open={overlay === "learn"} title="How to play" onClose={close("learn")}>
+        {overlay === "learn" && <Tutorial onStart={() => startPractice(true)} />}
       </Dialog>
 
       <Dialog open={overlay === "wallet"} title="No wallet found" onClose={close("wallet")}>
@@ -136,7 +133,7 @@ export function App() {
           <a className="btn" href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">
             Install MetaMask
           </a>
-          <button type="button" className="btn btn-primary" onClick={startPractice}>
+          <button type="button" className="btn btn-primary" onClick={() => startPractice()}>
             Play a practice game
           </button>
         </div>

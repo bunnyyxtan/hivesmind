@@ -19,7 +19,23 @@ const STEPS = [
 
 const START: Move = { left: 3, right: 3 };
 
-export function Table({ table, onLeave }: { table: TableController; onLeave(): void }) {
+/** One tip per round of the guided game, indexed by rounds already settled. */
+const TIPS = [
+  "Use the − and + buttons to split your chips. You don't know these two yet, so try 3 each, then press Seal and pass.",
+  "Your notebook shows what each one sent you. Send more to whoever reached back: only the smaller gift pays.",
+  "Read the three personalities under “Who are they?” and tick your guess for each bot.",
+  "Handshakes now pay 3 a chip. Put more behind your best partner.",
+  "Last round, 4 a chip. Some bots keep everything now, so check your guess before you trust them.",
+];
+
+interface TableProps {
+  table: TableController;
+  onLeave(): void;
+  coach?: boolean;
+  onDismissCoach?(): void;
+}
+
+export function Table({ table, onLeave, coach, onDismissCoach }: TableProps) {
   const { view, progress } = table;
   const { me, left, right } = neighbours(view);
   const [move, setMove] = useState<Move>(START);
@@ -48,7 +64,8 @@ export function Table({ table, onLeave }: { table: TableController; onLeave(): v
   }, [view.ledger.length, view.gameId]);
 
   const secondsLeft = view.deadline === null ? null : Math.max(0, view.deadline - now);
-  const clock = secondsLeft === null ? null : `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`;
+  const clock =
+    secondsLeft === null ? null : `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, "0")}`;
 
   if (view.phase === "done" && view.result && !showMoment) {
     return (
@@ -69,7 +86,8 @@ export function Table({ table, onLeave }: { table: TableController; onLeave(): v
   const status = () => {
     if (progress) return null;
     if (view.phase === "closed") return "This table does not exist or was cancelled";
-    if (view.phase === "lobby") return view.gameId && view.joined ? `Table ${view.gameId}: ${3 - view.joined} seats open` : "Setting the table";
+    if (view.phase === "lobby")
+      return view.gameId && view.joined ? `Table ${view.gameId}: ${3 - view.joined} seats open` : "Setting the table";
     if (view.phase === "revealing") return "Five rounds done. Turn the cards over.";
     if (view.phase === "waiting") return view.solo ? "The others are deciding" : "Sealed. Waiting for the others.";
     if (view.phase === "choosing") return seated ? "Choose where your chips go" : "You are watching this table";
@@ -95,6 +113,15 @@ export function Table({ table, onLeave }: { table: TableController; onLeave(): v
           ))}
         </ol>
 
+        {coach && view.phase !== "done" && (
+          <div className="coach" role="status">
+            <p>{TIPS[view.ledger.length]}</p>
+            <button type="button" className="btn btn-quiet" onClick={onDismissCoach}>
+              Hide tips
+            </button>
+          </div>
+        )}
+
         <p className="status" aria-live="polite">
           {status()}
         </p>
@@ -110,8 +137,12 @@ export function Table({ table, onLeave }: { table: TableController; onLeave(): v
         </TableDiagram>
 
         <div className="table-notes">
-          {view.mode === "practice" && <p className="note">Practice table: same rules as on chain, nothing is sent</p>}
-          {clock && !view.solo && <p className="note">{secondsLeft === 0 ? "Time is up" : `${clock} left in this round`}</p>}
+          {view.mode === "practice" && !coach && (
+            <p className="note">Practice table: same rules as on chain, nothing is sent</p>
+          )}
+          {clock && !view.solo && (
+            <p className="note">{secondsLeft === 0 ? "Time is up" : `${clock} left in this round`}</p>
+          )}
 
           {progress && (
             <div className="progress" role="status">
@@ -196,7 +227,11 @@ export function Table({ table, onLeave }: { table: TableController; onLeave(): v
         </div>
       </section>
 
-      <Notebook view={view} guesses={guesses} onGuess={(seat: number, id: PersonaId) => setGuesses((g) => ({ ...g, [seat]: id }))} />
+      <Notebook
+        view={view}
+        guesses={guesses}
+        onGuess={(seat: number, id: PersonaId) => setGuesses((g) => ({ ...g, [seat]: id }))}
+      />
 
       {showMoment && (
         <RoundMoment
