@@ -10,7 +10,7 @@ import { usePractice } from "./game/usePractice";
 import { isMuted, setMuted } from "./lib/sound";
 import { GAME_ADDRESS } from "./lib/wagmi";
 
-const REPO = "https://github.com/bunnyyxtan/under-the-table";
+const REPO = "https://github.com/bunnyyxtan/hivesmind";
 
 type Screen = "home" | "practice" | "chain";
 type Overlay = "setup" | "learn" | "wallet" | null;
