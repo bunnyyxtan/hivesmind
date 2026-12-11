@@ -184,12 +184,7 @@ export function useChain({ onNotice, onNoWallet }: ChainOptions) {
       const main = await mainWallet();
       if (!main) return;
       step("send", `Taking a seat at table ${id}`);
-      await send(
-        main,
-        { functionName: "joinGame", args: [BigInt(id)] },
-        sent("Waiting for Sepolia"),
-        SEAT_GAS.join,
-      );
+      await send(main, { functionName: "joinGame", args: [BigInt(id)] }, sent("Waiting for Sepolia"), SEAT_GAS.join);
       if (id !== gameId) openTable(id);
       setGame(await readGame(id));
     });
