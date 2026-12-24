@@ -122,4 +122,5 @@ npm run build     # TypeScript check + Vite production bundle (with COOP/COEP he
 
 - Security model, ACL invariants, and vulnerability reporting: [SECURITY.md](SECURITY.md)
 - Contribution workflow and code quality standards: [CONTRIBUTING.md](CONTRIBUTING.md)
-- License: [BSD-3-Clause-Clear](LICENSE)
+- License: [BSD-3-Clause-Clear](LICENSE). The project started from Zama's FHEVM Hardhat template, so Zama's notice stays
+  alongside the HivesMind copyright.
